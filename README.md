@@ -5,7 +5,7 @@
 <h1 align="center">SignalBooster</h1>
 
 <p align="center">
-  <strong>Android network diagnostics, real-world quality testing, and local privacy checks</strong>
+  <strong>Android connectivity diagnostics, real-world quality testing, and local privacy checks</strong>
 </p>
 
 <p align="center">
@@ -19,35 +19,37 @@
 
 ---
 
-Signal bars on a phone only measure signal strength from the nearest tower or router. They do not tell you if a connection can actually load a page, stay stable in a crowded venue, or behave as expected.
+Signal bars on a phone only measure signal strength from the nearest tower or router. They do not tell you whether apps can load pages, handle video calls, or hold a steady route in a crowded venue.
 
-**SignalBooster** checks whether your Wi-Fi, LTE, or 5G connection actually works, compares connection quality using small HTTP probes, and monitors unusual connection behavior locally on your device.
+**SignalBooster** tests real Wi-Fi, LTE, and 5G performance with small bounded checks, logs your recent test runs in Diagnostics, and tracks unusual radio changes locally on your phone.
 
 > [!NOTE]
-> SignalBooster is strictly a diagnostic and local privacy aid. It **cannot** boost cellular tower signal physically, invent coverage where none exists, or disrupt nearby radios. See [SECURITY.md](SECURITY.md) for the full safety contract.
+> SignalBooster is strictly a diagnostic and local privacy aid. It **cannot** boost tower transmit power physically, create coverage where none exists, or jam nearby radios. See [SECURITY.md](SECURITY.md) for the full safety contract.
 
 ---
 
 ## What It Does
 
-- **Real Connection Quality (QoE Score):** Sends lightweight HTTP `204` checks (`https://www.cloudflare.com/generate_204` by default, configurable in Settings) to measure actual round-trip latency, jitter, and packet loss.
-- **Foreground Connection Stabilizer:** Runs an optional user-visible foreground service that checks connection responsiveness and detects stalls before downloads or calls fail silently.
-- **Radio & Wi-Fi Diagnostics:** Displays live link details from Android's `ConnectivityManager`, `WifiManager`, and `TelephonyManager` — including LTE/5G band info, RSRP/RSRQ/RSSNR metrics, link speed, and Wi-Fi security type — while showing `Unavailable` or `Permission Required` whenever data is missing instead of guessing values.
-- **Crowd Mode Recovery Advice:** Detects congested networks by pairing poor latency with strong signal bars, then recommends safe actions (such as switching Wi-Fi/mobile settings or switching LTE/5G mode when permitted).
-- **Local Privacy & Interference Posture:** Evaluates sudden signal drops, disconnect bursts, and baseline deviations locally on-device using explicit evidence flags rather than black-box alerts.
-- **Speaker-Only Acoustic Masking:** Plays adjustable noise or tonal patterns out of your device speaker as an optional local audio mask. Uses audio output only — `RECORD_AUDIO` is not requested in the app.
-- **Capability & Shizuku Inspector:** Separately checks package visibility, running Shizuku binder state (`pingBinder()`), granted permission, Sui/Root availability, and SoC family, only enabling allowlisted actions with an explicit confirmation prompt.
+- **Real Connection Quality (QoE Score):** Runs lightweight DNS, TCP, HTTP `204`, gateway, and byte-capped throughput tests (`speed.cloudflare.com/__down`) to measure latency, jitter, packet loss, and loaded bufferbloat.
+- **Session Probe History:** Keeps the latest 10 completed tests inside Diagnostics (with latency, jitter, loss, quality rating, and timestamp) and clears everything when you tap **Clear Probe History**.
+- **Foreground Connection Stabilizer:** Runs an optional, notification-backed foreground service that checks active connectivity with adaptive intervals and stops cleanly on demand.
+- **Live Radio & Wi-Fi Diagnostics:** Reads active LTE/5G signal metrics (`RSRP`, `RSRQ`, `RSSNR`) via `TelephonyCallback` and Wi-Fi link info via `ConnectivityManager.NetworkCallback` (`FLAG_INCLUDE_LOCATION_INFO`). Missing values stay blank (`"—"`) or show `Permission Required` instead of guessing.
+- **Crowd Mode Recovery Advice:** Pairs poor measured latency with strong tower bars to detect crowded cells, then guides you to Android Wi-Fi/operator settings or supported LTE/5G mode actions.
+- **Local Privacy & Interference Checks:** Scores abrupt drops, cross-radio contrast, and rolling baseline shifts entirely on-device with plain-language evidence and a clear non-certainty disclosure.
+- **Speaker-Only Acoustic Masking:** Generates capped audio-output noise or tonal masking patterns from your speaker as an optional privacy aid. Version 1 never requests `RECORD_AUDIO` and cannot capture or lock microphones.
+- **Capability & Shizuku Inspector:** Separately checks Shizuku package install, live binder state (`pingBinder()`), granted permission, Sui/Root availability, and chipset family, requiring a confirmation dialog before any allowlisted action runs.
+- **One-Tap Local Data Wipe:** Deleting local data in Settings clears saved probe preferences and resets in-memory RF baselines back to neutral.
 
 ---
 
-## Ethical & Safety Commitments
+## Safety & Privacy Boundaries
 
 | What SignalBooster Does | What SignalBooster Never Does |
 | :--- | :--- |
-| Measures real latency, jitter, and packet loss via allowlisted HTTP 204 probes | Never injects packets, deauthenticates clients, or interferes with RF spectrum |
-| Keeps all telemetry, baselines, and audio generation strictly on-device | Never uploads location, BSSIDs, cell IDs, raw audio, or third-party MACs |
-| Uses Android output audio (`AudioTrack`) with capped volume and clear UI controls | Never requests microphone access (`RECORD_AUDIO`) or locks other apps' mics |
-| Restricts elevated Shizuku/Root helpers to fixed, typed, user-confirmed actions | Never accepts arbitrary shell commands from the UI or fakes failed modem changes |
+| Tests connectivity via disclosed, allowlisted endpoints and user-set byte budgets | Never injects packets, deauthenticates devices, or disrupts RF frequencies |
+| Keeps signal baselines, QoE scores, and audio generation strictly on-device | Never uploads precise location, BSSIDs, cell IDs, raw audio, or third-party MACs |
+| Uses capped speaker playback (`AudioTrack`) with a persistent stop control | Never requests microphone access (`RECORD_AUDIO`) or runs hidden playback |
+| Limits Shizuku/Root helpers to typed AIDL or fixed allowlisted commands | Never accepts shell strings from the UI or claims unsupported chipset locks worked |
 
 ---
 
@@ -63,22 +65,20 @@ Signal bars on a phone only measure signal strength from the nearest tower or ro
 
 ---
 
-## Capability Tiers
+## How Permissions & Capability Tiers Work
 
-SignalBooster adapts cleanly to what your phone and permissions allow:
-
-1. **Standard Android Tier (Default):** Works out of the box on Android 12+ (`API 31+`) using public `ConnectivityManager`, `WifiManager`, `TelephonyManager`, Settings hand-offs, and local foreground services.
-2. **Optional Shizuku / Sui / Root Tier:** Uses `dev.rikka.shizuku` (`13.1.5`) with a typed AIDL user service (`ISignalPrivilegeService`) or allowlisted root invocations (`su`) for supported actions such as setting allowed cellular network types (`ALLOWED_NETWORK_TYPES_REASON_USER`) or resetting data/Wi-Fi state after confirmation. Any unsupported chipset action fails closed and tells you why.
+1. **Standard Android Tier (Default):** Runs on Android 12+ (`API 31+`) using public `ConnectivityManager`, `WifiManager`/`WifiInfo`, `TelephonyManager`, Android Settings hand-offs, and visible foreground services. No root or Shizuku needed.
+2. **Optional Shizuku / Sui / Root Tier:** Uses `dev.rikka.shizuku` (`13.1.5`) via a typed Binder service (`ISignalPrivilegeService`) or allowlisted `su` commands for supported actions such as refreshing data/Wi-Fi or setting allowed network types (`ALLOWED_NETWORK_TYPES_REASON_USER` on API 33+). Unsupported OEM band locks fail closed cleanly.
 
 ---
 
 ## Quick Start (Build from Source)
 
-### Prerequisites
+### Requirements
 
 - **JDK 17**
 - **Android SDK** (`compileSdk 34`, `minSdk 31`)
-- **Android Studio** (or Gradle CLI wrapper included in this repository)
+- **Android Studio** or the Gradle wrapper in this repository
 
 ### Build Commands
 
@@ -87,7 +87,7 @@ SignalBooster adapts cleanly to what your phone and permissions allow:
 git clone https://github.com/Adrian463588/SignalBooster.git
 cd SignalBooster
 
-# Enable the repository pre-commit safety hook (recommended for contributors)
+# Enable the local safety pre-commit hook (recommended)
 git config core.hooksPath .githooks
 
 # Build the debug APK
@@ -100,16 +100,16 @@ On Windows PowerShell:
 .\gradlew.bat assembleDebug
 ```
 
-The generated APK will be written to `app/build/outputs/apk/debug/app-debug.apk`.
+Output APK path: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
 ## Verification & Testing
 
-Run the local quality gates used by [DevSecOps CI Pipeline](.github/workflows/devsecops-ci.yml):
+Run the local checks enforced by [DevSecOps CI Pipeline](.github/workflows/devsecops-ci.yml):
 
 ```bash
-# Run JVM unit tests
+# Run JVM unit tests (QoE, classifier, ViewModels, probes, privilege gateway)
 ./gradlew testDebugUnitTest
 
 # Run Android Lint checks
@@ -119,7 +119,7 @@ Run the local quality gates used by [DevSecOps CI Pipeline](.github/workflows/de
 ./gradlew assembleDebug
 ```
 
-When a physical Android device or emulator (`API 31+`) is connected over ADB, run instrumentation checks with:
+With an Android 12+ device or emulator attached over ADB, run on-device instrumentation and Compose UI state checks (`ManifestSafetyInstrumentedTest`, `AndroidNetworkMonitorInstrumentedTest`, `ComposeScreenStateInstrumentedTest`, `SettingsIntentFactoryInstrumentedTest`):
 
 ```bash
 ./gradlew connectedDebugAndroidTest
@@ -131,13 +131,13 @@ When a physical Android device or emulator (`API 31+`) is connected over ADB, ru
 
 ```text
 .
-├── .github/workflows/           # DevSecOps CI security checks, unit tests, lint, and build
-├── .githooks/                   # Local pre-commit safety hook (secret and boundary checks)
+├── .github/workflows/           # DevSecOps CI security, lint, unit test, and APK workflow
+├── .githooks/                   # Pre-commit hook blocking secret or doc leaks
 ├── app/src/main/
 │   ├── aidl/com/signalbooster/app/privilege/   # Typed Shizuku Binder AIDL contract
 │   ├── java/com/signalbooster/app/
-│   │   ├── ui/theme/            # Material 3 color palette and typography tokens
-│   │   ├── presentation/        # Compose screens, ViewModels, UI states, and navigation
+│   │   ├── ui/theme/            # Material 3 color tokens and typography
+│   │   ├── presentation/        # Compose screens, stateless contents, ViewModels, navigation
 │   │   ├── domain/              # Pure-Kotlin models, probe allowlist, and contracts
 │   │   ├── data/                # DataStore settings repository
 │   │   ├── platform/            # Connectivity, Wi-Fi, Telephony, probe, and FGS adapters
@@ -145,11 +145,12 @@ When a physical Android device or emulator (`API 31+`) is connected over ADB, ru
 │   │   ├── privilege/           # Shizuku/Root gateway, UserService, and radio controller
 │   │   └── di/                  # Dagger Hilt bindings
 │   └── res/                     # Adaptive icons, strings, and XML backup/data rules
-├── app/src/test/                # JVM unit tests (QoE, classifier, ViewModels, privilege)
-├── assets/banner.jpg            # Repository header banner
-├── screenshots/                 # App UI captures
+├── app/src/test/                # JVM unit tests
+├── app/src/androidTest/         # On-device manifest, network callback, intent, and Compose UI tests
+├── assets/banner.jpg            # Pastel repository banner
+├── screenshots/                 # App screen captures
 ├── LICENSE                      # MIT License
-└── SECURITY.md                  # Security policy and reporting instructions
+└── SECURITY.md                  # Safety contract and vulnerability reporting
 ```
 
 ---

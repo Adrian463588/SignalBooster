@@ -2,6 +2,7 @@ package com.signalbooster.app.presentation.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.signalbooster.app.domain.interfaces.InterferenceClassifier
 import com.signalbooster.app.domain.interfaces.PermissionChecker
 import com.signalbooster.app.domain.interfaces.PrivilegeGateway
 import com.signalbooster.app.domain.interfaces.RadioTelemetrySource
@@ -34,6 +35,7 @@ class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val radioTelemetrySource: RadioTelemetrySource,
     private val privilegeGateway: PrivilegeGateway,
+    private val interferenceClassifier: InterferenceClassifier,
     private val permissionChecker: PermissionChecker
 ) : ViewModel() {
 
@@ -139,6 +141,9 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isWipingData = true) }
             val success = settingsRepository.wipeLocalData()
+            if (success) {
+                interferenceClassifier.clearBaselines()
+            }
             _uiState.update {
                 it.copy(
                     isWipingData = false,

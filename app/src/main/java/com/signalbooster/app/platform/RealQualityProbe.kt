@@ -1,5 +1,6 @@
 package com.signalbooster.app.platform
 
+import com.signalbooster.app.domain.interfaces.NetworkMonitor
 import com.signalbooster.app.domain.interfaces.ProbeType
 import com.signalbooster.app.domain.interfaces.QualityProbe
 import com.signalbooster.app.domain.interfaces.SettingsRepository
@@ -8,7 +9,10 @@ import com.signalbooster.app.domain.models.MeasurementConfidence
 import com.signalbooster.app.domain.models.ProbeScope
 import com.signalbooster.app.domain.models.QualityMetrics
 import com.signalbooster.app.domain.models.SignalQuality
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -29,12 +33,32 @@ import kotlin.math.abs
  * Bounded by timeout and byte budget per AGENTS.md section 8 and PRD FR-02.
  */
 @Singleton
-class RealQualityProbe @Inject constructor(
-    private val settingsRepository: SettingsRepository
+class RealQualityProbe internal constructor(
+    private val settingsRepository: SettingsRepository,
+    private val networkMonitor: NetworkMonitor? = null,
+    private val gatewayPorts: List<Int> = DEFAULT_GATEWAY_PORTS,
+    private val throughputUrlOverride: String? = null
 ) : QualityProbe {
+
+    @Inject
+    constructor(
+        settingsRepository: SettingsRepository,
+        networkMonitor: NetworkMonitor
+    ) : this(
+        settingsRepository = settingsRepository,
+        networkMonitor = networkMonitor,
+        gatewayPorts = DEFAULT_GATEWAY_PORTS,
+        throughputUrlOverride = null
+    )
 
     @Volatile
     private var isCancelled = false
+
+    @Volatile
+    private var activeConnection: HttpURLConnection? = null
+
+    @Volatile
+    private var activeSocket: Socket? = null
 
     override suspend fun startProbe(
         probeType: ProbeType,
@@ -84,6 +108,7 @@ class RealQualityProbe @Inject constructor(
 
         for (i in 0 until totalAttempts) {
             if (isCancelled) break
+            currentCoroutineContext().ensureActive()
 
             try {
                 when (probeType) {
@@ -100,24 +125,33 @@ class RealQualityProbe @Inject constructor(
                         samples.add(duration)
                     }
                     ProbeType.GATEWAY -> {
-                        // Direct gateway reachability probe
-                        val duration = measureGatewayLatency(null, effectiveTimeout)
-                        samples.add(duration)
-                    }
-                    ProbeType.THROUGHPUT -> {
-                        // Measure idle baseline TCP RTT before transfer
-                        val idleRtt = try {
-                            measureTcpLatency(targetHost, 443, 3000).toInt()
+                        val activeGateway = try {
+                            networkMonitor?.networkSnapshot?.first()?.gatewayAddress
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             null
                         }
+                        val duration = measureGatewayLatency(activeGateway, effectiveTimeout)
+                        samples.add(duration)
+                    }
+                    ProbeType.THROUGHPUT -> {
+                        val throughputTarget = throughputUrlOverride
+                            ?: resolveThroughputUrl(configuredEndpoint, effectiveByteBudget)
+                        val idleTargetUrl = throughputUrlOverride?.let { URL(it) }
+                        val idleHost = idleTargetUrl?.host ?: targetHost
+                        val idlePort = idleTargetUrl?.port?.takeIf { it > 0 } ?: 443
+
+                        val idleRtt = try {
+                            measureTcpLatency(idleHost, idlePort, 3000).toInt()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (isCancelled) break
                         idleLatencyCalculatedMs = idleRtt
 
-                        val throughputTarget = if (configuredEndpoint.contains("gstatic")) {
-                            "https://speed.cloudflare.com/__down?bytes=$effectiveByteBudget"
-                        } else {
-                            configuredEndpoint
-                        }
                         val result = measureThroughput(
                             throughputTarget,
                             effectiveTimeout,
@@ -131,9 +165,16 @@ class RealQualityProbe @Inject constructor(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
+                if (isCancelled) break
                 failedAttempts++
             }
+        }
+
+        if (isCancelled) {
+            return@flow
         }
 
         val lossRatio = if (totalAttempts > 0) failedAttempts.toFloat() / totalAttempts.toFloat() else 0f
@@ -189,6 +230,18 @@ class RealQualityProbe @Inject constructor(
 
     override suspend fun stopProbe() {
         isCancelled = true
+        try {
+            activeConnection?.disconnect()
+        } catch (_: Exception) {
+        } finally {
+            activeConnection = null
+        }
+        try {
+            activeSocket?.close()
+        } catch (_: Exception) {
+        } finally {
+            activeSocket = null
+        }
     }
 
     private fun measureDnsLatency(host: String): Long {
@@ -199,11 +252,13 @@ class RealQualityProbe @Inject constructor(
 
     private fun measureTcpLatency(host: String, port: Int, timeoutMs: Int): Long {
         val socket = Socket()
+        activeSocket = socket
         val start = System.currentTimeMillis()
         try {
             socket.connect(InetSocketAddress(host, port), timeoutMs)
             return (System.currentTimeMillis() - start).coerceAtLeast(1L)
         } finally {
+            if (activeSocket === socket) activeSocket = null
             try {
                 socket.close()
             } catch (_: Exception) {}
@@ -213,6 +268,7 @@ class RealQualityProbe @Inject constructor(
     private fun measureHttpLatency(endpointUrl: String, timeoutMs: Int): Long {
         val url = URL(endpointUrl)
         val conn = url.openConnection() as HttpURLConnection
+        activeConnection = conn
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
         conn.requestMethod = "HEAD"
@@ -223,6 +279,7 @@ class RealQualityProbe @Inject constructor(
             conn.responseCode
             return (System.currentTimeMillis() - start).coerceAtLeast(1L)
         } finally {
+            if (activeConnection === conn) activeConnection = null
             conn.disconnect()
         }
     }
@@ -232,6 +289,7 @@ class RealQualityProbe @Inject constructor(
     private fun measureThroughput(urlString: String, timeoutMs: Int, byteBudget: Long): ThroughputResult {
         val url = URL(urlString)
         val conn = url.openConnection() as HttpURLConnection
+        activeConnection = conn
         conn.connectTimeout = timeoutMs
         conn.readTimeout = timeoutMs
         conn.requestMethod = "GET"
@@ -242,11 +300,11 @@ class RealQualityProbe @Inject constructor(
             val latency = (System.currentTimeMillis() - start).coerceAtLeast(1L)
             val inputStream: InputStream = conn.inputStream
             val buffer = ByteArray(8192)
-            var bytes: Int
+            var bytes = 0
             val downloadStart = System.currentTimeMillis()
-            while (inputStream.read(buffer).also { bytes = it } != -1) {
+            while (!isCancelled && inputStream.read(buffer).also { bytes = it } != -1) {
                 bytesReadTotal += bytes
-                if (bytesReadTotal >= byteBudget || (System.currentTimeMillis() - downloadStart) > timeoutMs) {
+                if (isCancelled || bytesReadTotal >= byteBudget || (System.currentTimeMillis() - downloadStart) > timeoutMs) {
                     break
                 }
             }
@@ -254,6 +312,7 @@ class RealQualityProbe @Inject constructor(
             val speedMbps = (bytesReadTotal * 8f) / (downloadDuration / 1000f) / 1_000_000f
             return ThroughputResult(latency, speedMbps)
         } finally {
+            if (activeConnection === conn) activeConnection = null
             conn.disconnect()
         }
     }
@@ -261,8 +320,8 @@ class RealQualityProbe @Inject constructor(
     private fun measureGatewayLatency(gatewayIp: String?, timeoutMs: Int): Long {
         // 1. Direct subnet router probe if gateway IP is known
         if (!gatewayIp.isNullOrBlank()) {
-            val routerPorts = listOf(53, 80, 443)
-            for (port in routerPorts) {
+            for (port in gatewayPorts) {
+                if (isCancelled) break
                 try {
                     return measureTcpLatency(gatewayIp, port, timeoutMs.coerceAtMost(2000))
                 } catch (_: Exception) {}
@@ -276,10 +335,27 @@ class RealQualityProbe @Inject constructor(
             Pair("connectivitycheck.gstatic.com", 80)
         )
         for ((host, port) in fallbackTargets) {
+            if (isCancelled) break
             try {
                 return measureTcpLatency(host, port, timeoutMs.coerceAtMost(3000))
             } catch (_: Exception) {}
         }
         throw java.io.IOException("Default gateway and fallback DNS resolvers unreachable")
+    }
+
+    companion object {
+        private val DEFAULT_GATEWAY_PORTS = listOf(53, 80, 443)
+
+        internal fun resolveThroughputUrl(probeEndpoint: String, byteBudget: Long): String {
+            return if (
+                probeEndpoint.contains("generate_204") ||
+                probeEndpoint.contains("1.1.1.1") ||
+                probeEndpoint in AllowedProbeEndpoints.options.map { it.url }
+            ) {
+                "https://speed.cloudflare.com/__down?bytes=$byteBudget"
+            } else {
+                probeEndpoint
+            }
+        }
     }
 }

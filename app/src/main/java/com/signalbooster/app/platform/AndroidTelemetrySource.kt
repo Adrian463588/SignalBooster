@@ -5,7 +5,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
-import android.net.wifi.WifiManager
+import android.net.wifi.WifiInfo
 import android.os.Build
 import android.telephony.CellIdentityLte
 import android.telephony.CellIdentityNr
@@ -54,7 +54,6 @@ class AndroidTelemetrySource @Inject constructor(
 ) : RadioTelemetrySource {
 
     private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-    private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
 
     private val _cellularMetrics = MutableStateFlow(CellularMetrics())
@@ -71,6 +70,8 @@ class AndroidTelemetrySource @Inject constructor(
 
     private var telephonyCallback: TelephonyCallback? = null
     private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var latestWifiInfo: WifiInfo? = null
     private var isCollecting = false
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -92,8 +93,14 @@ class AndroidTelemetrySource @Inject constructor(
                 .addTransportType(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
                 .build()
 
-            val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            val callback = object : android.net.ConnectivityManager.NetworkCallback(
+                android.net.ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+            ) {
                 override fun onAvailable(network: android.net.Network) {
+                    val caps = cm.getNetworkCapabilities(network)
+                    if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                        (caps.transportInfo as? WifiInfo)?.let { latestWifiInfo = it }
+                    }
                     coroutineScope.launch {
                         updateWifiMetrics()
                         updatePermissionPosture()
@@ -101,12 +108,19 @@ class AndroidTelemetrySource @Inject constructor(
                 }
 
                 override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: android.net.NetworkCapabilities) {
+                    if (networkCapabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                        (networkCapabilities.transportInfo as? WifiInfo)?.let { latestWifiInfo = it }
+                    }
                     coroutineScope.launch {
                         updateWifiMetrics()
                     }
                 }
 
                 override fun onLost(network: android.net.Network) {
+                    val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+                    if (activeCaps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) != true) {
+                        latestWifiInfo = null
+                    }
                     coroutineScope.launch {
                         updateWifiMetrics()
                     }
@@ -376,12 +390,12 @@ class AndroidTelemetrySource @Inject constructor(
         val isWifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
 
         val wifiInfo = if (isWifi) {
-            caps?.transportInfo as? android.net.wifi.WifiInfo ?: wifiManager?.connectionInfo
+            (caps?.transportInfo as? WifiInfo) ?: latestWifiInfo
         } else {
-            wifiManager?.connectionInfo
+            null
         }
 
-        if (isWifi || (wifiInfo != null && (wifiInfo.networkId != -1 || (wifiInfo.rssi in -120..0)))) {
+        if (isWifi) {
             val rawSsid = wifiInfo?.ssid?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
                 ?.removePrefix("\"")?.removeSuffix("\"")
             
@@ -566,6 +580,7 @@ class AndroidTelemetrySource @Inject constructor(
             networkCallback = null
         }
 
+        latestWifiInfo = null
         _cellularMetrics.value = CellularMetrics()
         _wifiMetrics.value = WifiMetrics()
     }

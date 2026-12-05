@@ -123,19 +123,37 @@ class DiagnosticsViewModelTest {
         assertEquals(28, state.qualityMetrics.latencyRttMs)
         assertEquals(4, state.qualityMetrics.jitterMs)
         assertFalse("isProbing should be false after probe completion", state.isProbing)
+        assertEquals(1, state.probeHistory.size)
+        assertEquals(ProbeType.DNS, state.probeHistory.first().probeType)
+        assertEquals(28, state.probeHistory.first().latencyRttMs)
     }
 
     @Test
-    fun testClearMetricsResetsQualityMetrics() = runTest(testDispatcher) {
+    fun testClearMetricsResetsQualityMetricsAndProbeHistory() = runTest(testDispatcher) {
         fakeQualityProbe.defaultMetricsToEmit = QualityMetrics(
             latencyRttMs = 35,
             jitterMs = 6
         )
         viewModel.runProbe(ProbeType.TCP)
         assertEquals(35, viewModel.uiState.value.qualityMetrics.latencyRttMs)
+        assertEquals(1, viewModel.uiState.value.probeHistory.size)
 
         viewModel.clearMetrics()
         assertEquals(null, viewModel.uiState.value.qualityMetrics.latencyRttMs)
         assertEquals(null, viewModel.uiState.value.lastProbeType)
+        assertTrue(viewModel.uiState.value.probeHistory.isEmpty())
+    }
+
+    @Test
+    fun testProbeHistoryCapsAtTenMostRecentEntries() = runTest(testDispatcher) {
+        for (i in 1..12) {
+            fakeQualityProbe.defaultMetricsToEmit = QualityMetrics(latencyRttMs = i * 10, jitterMs = 2)
+            viewModel.runProbe(ProbeType.HTTP)
+        }
+
+        val history = viewModel.uiState.value.probeHistory
+        assertEquals(10, history.size)
+        assertEquals(120, history.first().latencyRttMs)
+        assertEquals(30, history.last().latencyRttMs)
     }
 }

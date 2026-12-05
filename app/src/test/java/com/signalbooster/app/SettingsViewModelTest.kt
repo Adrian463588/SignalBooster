@@ -2,6 +2,7 @@ package com.signalbooster.app
 
 import com.signalbooster.app.domain.models.Permission
 import com.signalbooster.app.presentation.settings.SettingsViewModel
+import com.signalbooster.app.testdoubles.FakeInterferenceClassifier
 import com.signalbooster.app.testdoubles.FakePermissionChecker
 import com.signalbooster.app.testdoubles.FakePrivilegeGateway
 import com.signalbooster.app.testdoubles.FakeRadioTelemetrySource
@@ -28,6 +29,7 @@ class SettingsViewModelTest {
     private lateinit var fakeRadioTelemetrySource: FakeRadioTelemetrySource
     private lateinit var fakePrivilegeGateway: FakePrivilegeGateway
     private lateinit var fakePermissionChecker: FakePermissionChecker
+    private lateinit var fakeInterferenceClassifier: FakeInterferenceClassifier
     private lateinit var viewModel: SettingsViewModel
 
     @Before
@@ -36,6 +38,7 @@ class SettingsViewModelTest {
         fakeSettingsRepository = FakeSettingsRepository()
         fakeRadioTelemetrySource = FakeRadioTelemetrySource()
         fakePrivilegeGateway = FakePrivilegeGateway()
+        fakeInterferenceClassifier = FakeInterferenceClassifier()
         fakePermissionChecker = FakePermissionChecker(
             grantedPermissions = setOf(
                 Permission.READ_PHONE_STATE,
@@ -48,6 +51,7 @@ class SettingsViewModelTest {
             settingsRepository = fakeSettingsRepository,
             radioTelemetrySource = fakeRadioTelemetrySource,
             privilegeGateway = fakePrivilegeGateway,
+            interferenceClassifier = fakeInterferenceClassifier,
             permissionChecker = fakePermissionChecker
         )
     }
@@ -105,5 +109,6 @@ class SettingsViewModelTest {
         val state = viewModel.uiState.value
         assertNotNull(state.wipeMessage)
         assertTrue("Repository wipe should have been triggered", fakeSettingsRepository.wasWiped)
+        assertTrue("Interference baselines should also be cleared", fakeInterferenceClassifier.wasBaselinesCleared)
     }
 }
