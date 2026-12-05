@@ -60,16 +60,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.signalbooster.app.domain.models.CapabilityState
 import com.signalbooster.app.domain.models.PrivilegedRadioAction
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CapabilityScreen(
     viewModel: CapabilityViewModel,
     onNavigateBack: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var pendingAction by remember { mutableStateOf<PrivilegedRadioAction?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -80,6 +77,27 @@ fun CapabilityScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    CapabilityContent(
+        uiState = uiState,
+        onNavigateBack = onNavigateBack,
+        onRefresh = { viewModel.refreshCapabilities() },
+        onRequestShizukuPermission = { viewModel.requestShizukuPermission() },
+        onExecutePrivilegedAction = { viewModel.executePrivilegedAction(it) }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CapabilityContent(
+    uiState: CapabilityUiState,
+    onNavigateBack: () -> Unit = {},
+    onRefresh: () -> Unit = {},
+    onRequestShizukuPermission: () -> Unit = {},
+    onExecutePrivilegedAction: (PrivilegedRadioAction) -> Unit = {}
+) {
+    val haptic = LocalHapticFeedback.current
+    var pendingAction by remember { mutableStateOf<PrivilegedRadioAction?>(null) }
 
     Scaffold(
         topBar = {
@@ -116,7 +134,7 @@ fun CapabilityScreen(
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.refreshCapabilities()
+                            onRefresh()
                         }
                     ) {
                         Icon(
@@ -213,7 +231,7 @@ fun CapabilityScreen(
                             Button(
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    viewModel.requestShizukuPermission()
+                                    onRequestShizukuPermission()
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -326,7 +344,7 @@ fun CapabilityScreen(
                 Button(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        viewModel.executePrivilegedAction(action)
+                        onExecutePrivilegedAction(action)
                         pendingAction = null
                     }
                 ) {

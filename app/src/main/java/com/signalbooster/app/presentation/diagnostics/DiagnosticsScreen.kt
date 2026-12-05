@@ -58,19 +58,43 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.signalbooster.app.domain.interfaces.ProbeType
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DiagnosticsScreen(
     viewModel: DiagnosticsViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val haptic = LocalHapticFeedback.current
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         viewModel.refreshPermissionsAndTelemetry()
     }
+
+    DiagnosticsContent(
+        uiState = uiState,
+        onRequestPermissions = {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.READ_PHONE_STATE,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        },
+        onRunProbe = { probeType -> viewModel.runProbe(probeType) },
+        onClearMetrics = { viewModel.clearMetrics() }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun DiagnosticsContent(
+    uiState: DiagnosticsUiState,
+    onRequestPermissions: () -> Unit = {},
+    onRunProbe: (ProbeType) -> Unit = {},
+    onClearMetrics: () -> Unit = {}
+) {
+    val haptic = LocalHapticFeedback.current
 
     Scaffold(
         topBar = {
@@ -129,13 +153,7 @@ fun DiagnosticsScreen(
                             TelemetryPermissionBanner(
                                 onRequestPermissions = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    permissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.READ_PHONE_STATE,
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                        )
-                                    )
+                                    onRequestPermissions()
                                 }
                             )
                         }
@@ -154,12 +172,10 @@ fun DiagnosticsScreen(
                         QualityProbesCard(
                             uiState = uiState,
                             isTabletOrWide = isTabletOrWide,
-                            onRunProbe = { probeType ->
-                                viewModel.runProbe(probeType)
-                            },
+                            onRunProbe = onRunProbe,
                             onClearMetrics = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                viewModel.clearMetrics()
+                                onClearMetrics()
                             }
                         )
                         Spacer(modifier = Modifier.height(16.dp))
@@ -178,13 +194,7 @@ fun DiagnosticsScreen(
                         TelemetryPermissionBanner(
                             onRequestPermissions = {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                permissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.READ_PHONE_STATE,
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
+                                onRequestPermissions()
                             }
                         )
                     }
@@ -193,12 +203,10 @@ fun DiagnosticsScreen(
                     QualityProbesCard(
                         uiState = uiState,
                         isTabletOrWide = isTabletOrWide,
-                        onRunProbe = { probeType ->
-                            viewModel.runProbe(probeType)
-                        },
+                        onRunProbe = onRunProbe,
                         onClearMetrics = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.clearMetrics()
+                            onClearMetrics()
                         }
                     )
                     Spacer(modifier = Modifier.height(16.dp))
@@ -681,6 +689,31 @@ private fun QualityProbesCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            Text(
+                text = "RECENT PROBE HISTORY (${uiState.probeHistory.size})",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (uiState.probeHistory.isEmpty()) {
+                Text(
+                    text = "No completed probes recorded in this session yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    uiState.probeHistory.forEach { entry ->
+                        ProbeHistoryRow(entry = entry)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
             OutlinedButton(
                 onClick = onClearMetrics,
                 modifier = Modifier
@@ -696,6 +729,52 @@ private fun QualityProbesCard(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Clear Probe History")
             }
+        }
+    }
+}
+
+@Composable
+private fun ProbeHistoryRow(entry: ProbeHistoryEntry) {
+    val timeLabel = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+        .withZone(java.time.ZoneId.systemDefault())
+        .format(entry.timestamp)
+    val summaryParts = buildList {
+        entry.latencyRttMs?.let { add("${it}ms RTT") }
+        entry.jitterMs?.let { add("${it}ms jitter") }
+        entry.lossRatio?.let { add("${(it * 100).toInt()}% loss") }
+        entry.throughputMbps?.let { add("${String.format(java.util.Locale.US, "%.1f", it)} Mbps") }
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${entry.probeType.name} • ${entry.signalQuality?.name ?: "MEASURED"}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (summaryParts.isNotEmpty()) summaryParts.joinToString(" · ") else "Completed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = timeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

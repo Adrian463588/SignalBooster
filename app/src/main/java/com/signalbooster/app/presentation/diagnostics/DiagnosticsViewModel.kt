@@ -11,6 +11,7 @@ import com.signalbooster.app.domain.interfaces.SettingsRepository
 import com.signalbooster.app.domain.interfaces.WifiMetrics
 import com.signalbooster.app.domain.models.Permission
 import com.signalbooster.app.domain.models.QualityMetrics
+import com.signalbooster.app.domain.models.SignalQuality
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
 import javax.inject.Inject
 
 @HiltViewModel
@@ -82,11 +84,30 @@ class DiagnosticsViewModel @Inject constructor(
     fun runProbe(probeType: ProbeType) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProbing = true, lastProbeType = probeType) }
+            var latestMetrics: QualityMetrics? = null
             try {
                 val timeout = settingsRepository.probeTimeoutMs.first()
                 val budget = settingsRepository.probeByteBudget.first()
                 qualityProbe.startProbe(probeType, timeout, budget).collect { metrics ->
+                    latestMetrics = metrics
                     _uiState.update { it.copy(qualityMetrics = metrics) }
+                }
+                val finalMetrics = latestMetrics
+                if (finalMetrics != null && finalMetrics.hasMeasuredValues()) {
+                    val entry = ProbeHistoryEntry(
+                        probeType = probeType,
+                        latencyRttMs = finalMetrics.latencyRttMs,
+                        jitterMs = finalMetrics.jitterMs,
+                        lossRatio = finalMetrics.lossRatio,
+                        throughputMbps = finalMetrics.throughputMbps,
+                        signalQuality = finalMetrics.signalQuality,
+                        timestamp = finalMetrics.timestamp
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            probeHistory = (listOf(entry) + state.probeHistory).take(MAX_PROBE_HISTORY)
+                        )
+                    }
                 }
             } finally {
                 _uiState.update { it.copy(isProbing = false) }
@@ -96,15 +117,34 @@ class DiagnosticsViewModel @Inject constructor(
 
     fun clearMetrics() {
         _uiState.update {
-            it.copy(qualityMetrics = QualityMetrics(), lastProbeType = null)
+            it.copy(
+                qualityMetrics = QualityMetrics(),
+                lastProbeType = null,
+                probeHistory = emptyList()
+            )
         }
     }
+
+    companion object {
+        private const val MAX_PROBE_HISTORY = 10
+    }
 }
+
+data class ProbeHistoryEntry(
+    val probeType: ProbeType,
+    val latencyRttMs: Int?,
+    val jitterMs: Int?,
+    val lossRatio: Float?,
+    val throughputMbps: Float?,
+    val signalQuality: SignalQuality?,
+    val timestamp: Instant = Instant.now()
+)
 
 data class DiagnosticsUiState(
     val cellularMetrics: CellularMetrics = CellularMetrics(),
     val wifiMetrics: WifiMetrics = WifiMetrics(),
     val qualityMetrics: QualityMetrics = QualityMetrics(),
+    val probeHistory: List<ProbeHistoryEntry> = emptyList(),
     val isCollectingTelemetry: Boolean = false,
     val isProbing: Boolean = false,
     val lastProbeType: ProbeType? = null,

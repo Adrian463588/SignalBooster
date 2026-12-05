@@ -14,6 +14,7 @@ import com.signalbooster.app.domain.models.Transport
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,10 +37,11 @@ class AndroidNetworkMonitor @Inject constructor(
     override val networkSnapshot: Flow<NetworkSnapshot> = _networkSnapshot.asStateFlow()
     
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
     private var isMonitoringActive = false
-    
-    private val coroutineScope = CoroutineScope(Dispatchers.IO)
-    
+
+    private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override suspend fun startMonitoring(): CapabilityState {
         val cm = connectivityManager ?: return CapabilityState.CAPABILITY_UNAVAILABLE
 
@@ -47,7 +49,7 @@ class AndroidNetworkMonitor @Inject constructor(
             if (isMonitoringActive) {
                 return CapabilityState.RUNNING
             }
-            
+
             val networkRequest = NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
@@ -55,16 +57,18 @@ class AndroidNetworkMonitor @Inject constructor(
                 .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
                 .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
                 .build()
-            
+
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     coroutineScope.launch {
+                        if (!isMonitoringActive) return@launch
                         updateNetworkSnapshot(network)
                     }
                 }
-                
+
                 override fun onLost(network: Network) {
                     coroutineScope.launch {
+                        if (!isMonitoringActive) return@launch
                         val activeNetwork = cm.activeNetwork
                         if (activeNetwork == null || activeNetwork == network) {
                             _networkSnapshot.value = NetworkSnapshot.EMPTY.copy(
@@ -75,24 +79,26 @@ class AndroidNetworkMonitor @Inject constructor(
                         }
                     }
                 }
-                
+
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     coroutineScope.launch {
+                        if (!isMonitoringActive) return@launch
                         updateNetworkSnapshot(network, capabilities = networkCapabilities)
                     }
                 }
-                
+
                 override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
                     coroutineScope.launch {
+                        if (!isMonitoringActive) return@launch
                         updateNetworkSnapshot(network, linkProperties = linkProperties)
                     }
                 }
             }
-            
+
             networkCallback = callback
-            cm.registerNetworkCallback(networkRequest, callback)
             isMonitoringActive = true
-            
+            cm.registerNetworkCallback(networkRequest, callback)
+
             // Query initial state
             cm.activeNetwork?.let { network ->
                 val capabilities = cm.getNetworkCapabilities(network)
@@ -103,35 +109,40 @@ class AndroidNetworkMonitor @Inject constructor(
                     availability = DataAvailability.UNAVAILABLE
                 )
             }
-            
+
             CapabilityState.RUNNING
         } catch (e: SecurityException) {
+            isMonitoringActive = false
+            networkCallback = null
             CapabilityState.PERMISSION_REQUIRED
         } catch (e: Exception) {
+            isMonitoringActive = false
+            networkCallback = null
             CapabilityState.FAILED
         }
     }
-    
+
     override suspend fun stopMonitoring() {
+        isMonitoringActive = false
         networkCallback?.let {
             try {
                 connectivityManager?.unregisterNetworkCallback(it)
             } catch (_: Exception) {}
             networkCallback = null
         }
-        isMonitoringActive = false
         _networkSnapshot.value = NetworkSnapshot.EMPTY.copy(
             availability = DataAvailability.STOPPED
         )
     }
-    
+
     override fun isMonitoring(): Boolean = isMonitoringActive
-    
+
     private fun updateNetworkSnapshot(
         network: Network,
         capabilities: NetworkCapabilities? = null,
         linkProperties: android.net.LinkProperties? = null
     ) {
+        if (!isMonitoringActive) return
         val cm = connectivityManager ?: return
         val actualCapabilities = capabilities ?: cm.getNetworkCapabilities(network)
         val actualLinkProperties = linkProperties ?: cm.getLinkProperties(network)
