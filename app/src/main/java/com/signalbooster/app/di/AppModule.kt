@@ -76,4 +76,22 @@ abstract class AppModule {
     abstract fun bindSettingsRepository(
         impl: DataStoreSettingsRepository
     ): SettingsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPermissionChecker(
+        impl: com.signalbooster.app.platform.PermissionManager
+    ): com.signalbooster.app.domain.interfaces.PermissionChecker
+
+    @Binds
+    @Singleton
+    abstract fun bindRadioController(
+        impl: com.signalbooster.app.privilege.RealRadioController
+    ): com.signalbooster.app.domain.interfaces.RadioController
+
+    @Binds
+    @Singleton
+    abstract fun bindConnectionStabilizer(
+        impl: com.signalbooster.app.platform.RealConnectionStabilizer
+    ): com.signalbooster.app.domain.interfaces.ConnectionStabilizer
 }

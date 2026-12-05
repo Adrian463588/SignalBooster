@@ -108,3 +108,75 @@ data class RecoveryResult(
         get() = status == RecoveryResultStatus.SETTINGS_HANDOFF_READY ||
             status == RecoveryResultStatus.NO_ACTION_REQUIRED
 }
+
+/**
+ * Radio controller interface for RAT selection, band locking, and radio refresh per Docs1.md.
+ */
+interface RadioController {
+    /**
+     * Currently active or selected network mode.
+     */
+    val currentNetworkMode: Flow<com.signalbooster.app.domain.models.NetworkMode>
+
+    /**
+     * Currently locked LTE/NR bands (empty if automatic/all).
+     */
+    val lockedBands: Flow<Set<Int>>
+
+    /**
+     * Set or request cellular network mode (e.g. LTE Only, NR Only, Auto).
+     */
+    suspend fun setNetworkMode(mode: com.signalbooster.app.domain.models.NetworkMode): com.signalbooster.app.domain.models.RadioOperationResult
+
+    /**
+     * Lock cellular radio to specific LTE or 5G NR bands.
+     */
+    suspend fun lockBands(lteBands: Set<Int>, nrBands: Set<Int>): com.signalbooster.app.domain.models.RadioOperationResult
+
+    /**
+     * Reset cellular radio session to force cell re-attachment / tower refresh.
+     */
+    suspend fun resetRadio(): com.signalbooster.app.domain.models.RadioOperationResult
+
+    /**
+     * Get available capabilities on this device and privilege tier.
+     */
+    fun getAvailableCapabilities(): Set<com.signalbooster.app.domain.models.RadioCapability>
+}
+
+/**
+ * Connection stabilizer and keep-alive engine interface per Docs1.md Section 3 & 5.
+ */
+interface ConnectionStabilizer {
+    /**
+     * Observable stabilizer status (STOPPED, ACTIVE, DEGRADED, RECOVERING).
+     */
+    val stabilizerStatus: Flow<com.signalbooster.app.domain.models.KeepAliveStatus>
+
+    /**
+     * Most recent keep-alive pulse record.
+     */
+    val lastPulse: Flow<com.signalbooster.app.domain.models.KeepAlivePulse?>
+
+    /**
+     * Total pulses transmitted since stabilizer started.
+     */
+    val pulseCount: Flow<Long>
+
+    /**
+     * Start the keep-alive stabilizer engine.
+     */
+    suspend fun startStabilizer(adaptive: Boolean = true): Boolean
+
+    /**
+     * Stop the keep-alive stabilizer engine.
+     */
+    suspend fun stopStabilizer()
+
+    /**
+     * Transmit an immediate single keep-alive pulse.
+     */
+    suspend fun triggerImmediatePulse(): com.signalbooster.app.domain.models.KeepAlivePulse
+}
+
+

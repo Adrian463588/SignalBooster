@@ -1,9 +1,10 @@
 package com.signalbooster.app.presentation.diagnostics
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -28,7 +29,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -48,7 +52,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +65,12 @@ fun DiagnosticsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.refreshPermissionsAndTelemetry()
+    }
 
     Scaffold(
         topBar = {
@@ -83,7 +92,11 @@ fun DiagnosticsScreen(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Diagnostics & Metrics", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Diagnostics & Metrics",
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium
+                        )
                     }
                 }
             )
@@ -105,15 +118,29 @@ fun DiagnosticsScreen(
                         .padding(horizontal = horizontalPadding, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Left Column: Cellular & Wi-Fi Telemetry Cards
+                    // Left Column: Telemetry Cards
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        CellularTelemetryCard(uiState = uiState)
-                        WifiTelemetryCard(uiState = uiState)
+                        if (!uiState.hasCellularPermissions) {
+                            TelemetryPermissionBanner(
+                                onRequestPermissions = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    permissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.READ_PHONE_STATE,
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            )
+                        }
+                        CellularTelemetryCard(uiState = uiState, isTabletOrWide = isTabletOrWide)
+                        WifiTelemetryCard(uiState = uiState, isTabletOrWide = isTabletOrWide)
                         Spacer(modifier = Modifier.height(16.dp))
                     }
 
@@ -147,8 +174,22 @@ fun DiagnosticsScreen(
                         .padding(horizontal = horizontalPadding, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    CellularTelemetryCard(uiState = uiState)
-                    WifiTelemetryCard(uiState = uiState)
+                    if (!uiState.hasCellularPermissions) {
+                        TelemetryPermissionBanner(
+                            onRequestPermissions = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                permissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_PHONE_STATE,
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        )
+                    }
+                    CellularTelemetryCard(uiState = uiState, isTabletOrWide = isTabletOrWide)
+                    WifiTelemetryCard(uiState = uiState, isTabletOrWide = isTabletOrWide)
                     QualityProbesCard(
                         uiState = uiState,
                         isTabletOrWide = isTabletOrWide,
@@ -168,7 +209,70 @@ fun DiagnosticsScreen(
 }
 
 @Composable
-private fun CellularTelemetryCard(uiState: DiagnosticsUiState) {
+private fun TelemetryPermissionBanner(
+    onRequestPermissions: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "TELEMETRY PERMISSIONS REQUIRED",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Android treats detailed cellular towers and signal metrics as location-sensitive. Observations are processed 100% locally and never uploaded.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            FilledTonalButton(
+                onClick = onRequestPermissions,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Security,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Grant Telemetry Permissions", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CellularTelemetryCard(
+    uiState: DiagnosticsUiState,
+    isTabletOrWide: Boolean
+) {
+    val cellMetrics = uiState.cellularMetrics
+    val displayRat = cellMetrics.displayNetworkType ?: cellMetrics.technology ?: "Cellular"
+    val operatorName = cellMetrics.operator ?: "No Operator / Standby"
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -180,7 +284,10 @@ private fun CellularTelemetryCard(uiState: DiagnosticsUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Default.CellTower,
                         contentDescription = null,
@@ -188,65 +295,176 @@ private fun CellularTelemetryCard(uiState: DiagnosticsUiState) {
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "CELLULAR TELEMETRY",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = operatorName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
                     Text(
-                        text = "CELLULAR TELEMETRY",
+                        text = displayRat,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
-                Text(
-                    text = uiState.cellularMetrics.technology ?: "Cellular",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // RSRP Signal Visual Bar (if present)
+            val effectiveRsrp = cellMetrics.ssRsrp ?: cellMetrics.rsrp
+            effectiveRsrp?.let { rsrp ->
+                SignalBar(
+                    label = if (cellMetrics.ssRsrp != null) "5G Signal (SS-RSRP)" else "LTE Signal (RSRP)",
+                    currentDbm = rsrp,
+                    minDbm = -130,
+                    maxDbm = -60
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+
+            // Structured FlowRow Metric Tiles (Level 3 Hierarchy per DESIGN.md)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                maxItemsInEachRow = if (isTabletOrWide) 4 else 2
+            ) {
+                MetricTile(
+                    label = "LTE RSRP",
+                    value = cellMetrics.rsrp?.toString() ?: "—",
+                    unit = if (cellMetrics.rsrp != null) "dBm" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "LTE RSRQ",
+                    value = cellMetrics.rsrq?.toString() ?: "—",
+                    unit = if (cellMetrics.rsrq != null) "dB" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "LTE RSSNR / SINR",
+                    value = cellMetrics.rssnr?.toString() ?: "—",
+                    unit = if (cellMetrics.rssnr != null) "dB" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "5G SS-RSRP",
+                    value = cellMetrics.ssRsrp?.toString() ?: "—",
+                    unit = if (cellMetrics.ssRsrp != null) "dBm" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "5G SS-RSRQ",
+                    value = cellMetrics.ssRsrq?.toString() ?: "—",
+                    unit = if (cellMetrics.ssRsrq != null) "dB" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "5G SS-SINR",
+                    value = cellMetrics.ssSinr?.toString() ?: "—",
+                    unit = if (cellMetrics.ssSinr != null) "dB" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Channel Quality (CQI)",
+                    value = cellMetrics.cqi?.toString() ?: "—",
+                    unit = if (cellMetrics.cqi != null) "/ 15" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Channel (ARFCN)",
+                    value = cellMetrics.nrarfcn?.let { "NR $it" } ?: cellMetrics.earfcn?.let { "EAR $it" } ?: "—",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Operating Bands",
+                    value = if (cellMetrics.bands.isNotEmpty()) cellMetrics.bands.joinToString(", ", prefix = "B") else "—",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Bandwidth",
+                    value = cellMetrics.bandwidthKhz?.let { "${it / 1000}" } ?: "—",
+                    unit = if (cellMetrics.bandwidthKhz != null) "MHz" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Physical Cell (PCI)",
+                    value = cellMetrics.pci?.toString() ?: "—",
+                    modifier = Modifier.weight(1f)
                 )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // RSRP Signal Visual Bar
-            uiState.cellularMetrics.rsrp?.let { rsrp ->
-                SignalBar(
-                    label = "LTE Signal Strength (RSRP)",
-                    currentDbm = rsrp,
-                    minDbm = -130,
-                    maxDbm = -60
-                )
-                Spacer(modifier = Modifier.height(10.dp))
+            // Honest Cell Sector State (No Fake "Nominal" when data is missing)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = when {
+                    cellMetrics.hasCongestionEvidence && cellMetrics.isCongested -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+                    cellMetrics.hasCongestionEvidence && !cellMetrics.isCongested -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Cell Sector State",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = when {
+                            cellMetrics.hasCongestionEvidence && cellMetrics.isCongested -> "High Congestion / Saturated"
+                            cellMetrics.hasCongestionEvidence && !cellMetrics.isCongested -> "Nominal / Clear"
+                            else -> "— (Awaiting Signal Telemetry)"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            cellMetrics.hasCongestionEvidence && cellMetrics.isCongested -> MaterialTheme.colorScheme.error
+                            cellMetrics.hasCongestionEvidence && !cellMetrics.isCongested -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
             }
-
-            uiState.cellularMetrics.ssRsrp?.let { ssRsrp ->
-                SignalBar(
-                    label = "5G SS-RSRP",
-                    currentDbm = ssRsrp,
-                    minDbm = -130,
-                    maxDbm = -60
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-            }
-
-            DetailRow("Operator", uiState.cellularMetrics.operator ?: "Unavailable")
-            DetailRow("RAT Type", uiState.cellularMetrics.displayNetworkType ?: uiState.cellularMetrics.technology ?: "Unavailable")
-            DetailRow("LTE RSRP", uiState.cellularMetrics.rsrp?.let { "$it dBm" } ?: "Unavailable")
-            DetailRow("LTE RSRQ", uiState.cellularMetrics.rsrq?.let { "$it dB" } ?: "Unavailable")
-            DetailRow("LTE RSSNR / SINR", uiState.cellularMetrics.rssnr?.let { "$it dB" } ?: "Unavailable")
-            DetailRow("5G SS-RSRP", uiState.cellularMetrics.ssRsrp?.let { "$it dBm" } ?: "Unavailable")
-            DetailRow("5G SS-RSRQ", uiState.cellularMetrics.ssRsrq?.let { "$it dB" } ?: "Unavailable")
-            DetailRow("5G SS-SINR", uiState.cellularMetrics.ssSinr?.let { "$it dB" } ?: "Unavailable")
-            DetailRow("Channel Quality (CQI)", uiState.cellularMetrics.cqi?.let { "$it / 15" } ?: "Unavailable")
-            DetailRow("Frequency Channel (ARFCN)", uiState.cellularMetrics.nrarfcn?.let { "NR $it" } ?: uiState.cellularMetrics.earfcn?.let { "EARFCN $it" } ?: "Unavailable")
-            DetailRow("Operating Bands", if (uiState.cellularMetrics.bands.isNotEmpty()) uiState.cellularMetrics.bands.joinToString(", ", prefix = "Band ") else "Unavailable")
-            DetailRow("Channel Bandwidth", uiState.cellularMetrics.bandwidthKhz?.let { "${it / 1000} MHz" } ?: "Unavailable")
-            DetailRow("Physical Cell ID (PCI)", uiState.cellularMetrics.pci?.toString() ?: "Unavailable")
-            DetailRow("Cell Sector State", if (uiState.cellularMetrics.isCongested) "High Congestion / Saturated" else "Nominal / Clear")
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WifiTelemetryCard(uiState: DiagnosticsUiState) {
+private fun WifiTelemetryCard(
+    uiState: DiagnosticsUiState,
+    isTabletOrWide: Boolean
+) {
+    val wifi = uiState.wifiMetrics
+    val isConnected = wifi.ssid != null || wifi.rssi != null
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -258,7 +476,10 @@ private fun WifiTelemetryCard(uiState: DiagnosticsUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Default.Wifi,
                         contentDescription = null,
@@ -266,33 +487,80 @@ private fun WifiTelemetryCard(uiState: DiagnosticsUiState) {
                         modifier = Modifier.size(22.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "WI-FI TELEMETRY",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (isConnected) wifi.ssid ?: "Connected Wi-Fi" else "Wi-Fi Standby",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isConnected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                ) {
                     Text(
-                        text = "WI-FI TELEMETRY",
+                        text = if (isConnected) "Active" else "Standby",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp,
-                        color = MaterialTheme.colorScheme.primary
+                        color = if (isConnected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            uiState.wifiMetrics.rssi?.let { rssi ->
+            wifi.rssi?.let { rssi ->
                 SignalBar(
-                    label = "Wi-Fi RSSI",
+                    label = "Wi-Fi Signal Strength (RSSI)",
                     currentDbm = rssi,
                     minDbm = -95,
                     maxDbm = -30
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             }
 
-            DetailRow("SSID (Redacted)", uiState.wifiMetrics.ssid ?: "Unavailable")
-            DetailRow("RSSI", uiState.wifiMetrics.rssi?.let { "$it dBm" } ?: "Unavailable")
-            DetailRow("Frequency", uiState.wifiMetrics.frequency?.let { "$it MHz" } ?: "Unavailable")
-            DetailRow("Channel", uiState.wifiMetrics.channel?.toString() ?: "Unavailable")
-            DetailRow("Link Speed", uiState.wifiMetrics.linkSpeed?.let { "$it Mbps" } ?: "Unavailable")
+            // Structured Metric Tiles for Wi-Fi
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                maxItemsInEachRow = if (isTabletOrWide) 4 else 2
+            ) {
+                MetricTile(
+                    label = "Signal (RSSI)",
+                    value = wifi.rssi?.toString() ?: "—",
+                    unit = if (wifi.rssi != null) "dBm" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Frequency",
+                    value = wifi.frequency?.toString() ?: "—",
+                    unit = if (wifi.frequency != null) "MHz" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Channel",
+                    value = wifi.channel?.toString() ?: "—",
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Link Speed",
+                    value = wifi.linkSpeed?.toString() ?: "—",
+                    unit = if (wifi.linkSpeed != null) "Mbps" else null,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -320,7 +588,7 @@ private fun QualityProbesCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Runs isolated network probes to benchmark latency, jitter, loss, and speed.",
+                text = "Runs isolated network quality probes to benchmark latency, jitter, loss, and throughput.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -334,16 +602,16 @@ private fun QualityProbesCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 maxItemsInEachRow = if (isTabletOrWide) 4 else 2
             ) {
-                ProbeButton("DNS", ProbeType.DNS, uiState.isProbing, modifier = Modifier.weight(1f)) {
+                ProbeButton("DNS", uiState.isProbing, modifier = Modifier.weight(1f)) {
                     onRunProbe(ProbeType.DNS)
                 }
-                ProbeButton("TCP", ProbeType.TCP, uiState.isProbing, modifier = Modifier.weight(1f)) {
+                ProbeButton("TCP", uiState.isProbing, modifier = Modifier.weight(1f)) {
                     onRunProbe(ProbeType.TCP)
                 }
-                ProbeButton("HTTP", ProbeType.HTTP, uiState.isProbing, modifier = Modifier.weight(1f)) {
+                ProbeButton("HTTP", uiState.isProbing, modifier = Modifier.weight(1f)) {
                     onRunProbe(ProbeType.HTTP)
                 }
-                ProbeButton("Speed", ProbeType.THROUGHPUT, uiState.isProbing, modifier = Modifier.weight(1f)) {
+                ProbeButton("Speed", uiState.isProbing, modifier = Modifier.weight(1f)) {
                     onRunProbe(ProbeType.THROUGHPUT)
                 }
             }
@@ -373,11 +641,43 @@ private fun QualityProbesCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            DetailRow("Measured Latency (RTT)", uiState.qualityMetrics.latencyRttMs?.let { "$it ms" } ?: "--")
-            DetailRow("Jitter", uiState.qualityMetrics.jitterMs?.let { "$it ms" } ?: "--")
-            DetailRow("Packet / Request Loss", uiState.qualityMetrics.lossRatio?.let { "${(it * 100).toInt()}%" } ?: "--")
-            DetailRow("Throughput Speed", uiState.qualityMetrics.throughputMbps?.let { String.format(java.util.Locale.US, "%.2f Mbps", it) } ?: "--")
-            DetailRow("Signal Quality", uiState.qualityMetrics.signalQuality?.name ?: "--")
+            // Structured FlowRow Metric Tiles for Quality Metrics
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                maxItemsInEachRow = if (isTabletOrWide) 4 else 2
+            ) {
+                MetricTile(
+                    label = "Latency (RTT)",
+                    value = uiState.qualityMetrics.latencyRttMs?.toString() ?: "—",
+                    unit = if (uiState.qualityMetrics.latencyRttMs != null) "ms" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Jitter",
+                    value = uiState.qualityMetrics.jitterMs?.toString() ?: "—",
+                    unit = if (uiState.qualityMetrics.jitterMs != null) "ms" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Packet Loss",
+                    value = uiState.qualityMetrics.lossRatio?.let { "${(it * 100).toInt()}" } ?: "—",
+                    unit = if (uiState.qualityMetrics.lossRatio != null) "%" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Throughput",
+                    value = uiState.qualityMetrics.throughputMbps?.let { String.format(java.util.Locale.US, "%.2f", it) } ?: "—",
+                    unit = if (uiState.qualityMetrics.throughputMbps != null) "Mbps" else null,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    label = "Signal Quality",
+                    value = uiState.qualityMetrics.signalQuality?.name ?: "—",
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -388,9 +688,60 @@ private fun QualityProbesCard(
                     .height(48.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Clear Probe History")
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    unit: String? = null
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (value == "—") MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface
+                )
+                if (unit != null && value != "—") {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = unit,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
             }
         }
     }
@@ -418,8 +769,16 @@ private fun SignalBar(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(text = "$currentDbm dBm", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "$currentDbm dBm",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold
+            )
         }
         Spacer(modifier = Modifier.height(4.dp))
         Box(
@@ -447,34 +806,8 @@ private fun SignalBar(
 }
 
 @Composable
-private fun DetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 5.dp)
-            .semantics(mergeDescendants = true) {},
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
 private fun ProbeButton(
     label: String,
-    probeType: ProbeType,
     isProbing: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit

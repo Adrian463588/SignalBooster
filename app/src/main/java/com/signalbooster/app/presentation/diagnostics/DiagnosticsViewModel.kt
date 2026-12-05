@@ -3,11 +3,13 @@ package com.signalbooster.app.presentation.diagnostics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.signalbooster.app.domain.interfaces.CellularMetrics
+import com.signalbooster.app.domain.interfaces.PermissionChecker
 import com.signalbooster.app.domain.interfaces.ProbeType
 import com.signalbooster.app.domain.interfaces.QualityProbe
 import com.signalbooster.app.domain.interfaces.RadioTelemetrySource
 import com.signalbooster.app.domain.interfaces.SettingsRepository
 import com.signalbooster.app.domain.interfaces.WifiMetrics
+import com.signalbooster.app.domain.models.Permission
 import com.signalbooster.app.domain.models.QualityMetrics
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,7 +24,8 @@ import javax.inject.Inject
 class DiagnosticsViewModel @Inject constructor(
     private val radioTelemetrySource: RadioTelemetrySource,
     private val qualityProbe: QualityProbe,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val permissionChecker: PermissionChecker
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DiagnosticsUiState())
@@ -39,6 +42,26 @@ class DiagnosticsViewModel @Inject constructor(
                 _uiState.update { it.copy(wifiMetrics = wifi) }
             }
         }
+        refreshPermissionsAndTelemetry()
+    }
+
+    fun checkPermissions() {
+        val phoneGranted = permissionChecker.isPermissionGranted(Permission.READ_PHONE_STATE)
+        val locGranted = permissionChecker.isPermissionGranted(Permission.ACCESS_FINE_LOCATION) ||
+                         permissionChecker.isPermissionGranted(Permission.ACCESS_COARSE_LOCATION)
+        val hasCellular = phoneGranted && locGranted
+        val hasWifi = permissionChecker.isPermissionGranted(Permission.ACCESS_WIFI_STATE)
+
+        _uiState.update {
+            it.copy(
+                hasCellularPermissions = hasCellular,
+                hasWifiPermissions = hasWifi
+            )
+        }
+    }
+
+    fun refreshPermissionsAndTelemetry() {
+        checkPermissions()
         startTelemetry()
     }
 
@@ -84,5 +107,7 @@ data class DiagnosticsUiState(
     val qualityMetrics: QualityMetrics = QualityMetrics(),
     val isCollectingTelemetry: Boolean = false,
     val isProbing: Boolean = false,
-    val lastProbeType: ProbeType? = null
+    val lastProbeType: ProbeType? = null,
+    val hasCellularPermissions: Boolean = true,
+    val hasWifiPermissions: Boolean = true
 )

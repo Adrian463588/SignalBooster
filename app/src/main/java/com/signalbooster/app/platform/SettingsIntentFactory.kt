@@ -26,10 +26,32 @@ class SettingsIntentFactory @Inject constructor(
     /**
      * Creates a Settings intent for the current active data subscription.
      */
-    fun createIntent(destination: SettingsDestination): Intent = buildIntent(
-        destination = destination,
-        subscriptionId = activeDataSubscriptionId()
-    )
+    fun createIntent(destination: SettingsDestination): Intent = when (destination) {
+        SettingsDestination.RADIO_INFO -> findRadioInfoIntent()
+        else -> buildIntent(
+            destination = destination,
+            subscriptionId = activeDataSubscriptionId()
+        )
+    }
+
+    /**
+     * Finds the first available RadioInfo / TestingSettings component on the device.
+     */
+    fun findRadioInfoIntent(): Intent {
+        val candidates = listOf(
+            Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.RadioInfo"),
+            Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.TestingSettings"),
+            Intent(Intent.ACTION_MAIN).setClassName("com.android.phone", "com.android.phone.RadioInfo"),
+            Intent(Intent.ACTION_MAIN).setClassName("com.android.settings", "com.android.settings.Settings\$TestingSettingsActivity")
+        )
+        for (candidate in candidates) {
+            if (context.packageManager.resolveActivity(candidate, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                return candidate
+            }
+        }
+        // Fallback to Network Operator Settings if RadioInfo is OEM-hidden
+        return buildIntent(SettingsDestination.NETWORK_OPERATOR, activeDataSubscriptionId())
+    }
 
     /**
      * Launches a resolvable Settings intent or returns an explicit failure.
@@ -39,7 +61,7 @@ class SettingsIntentFactory @Inject constructor(
         if (context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) == null) {
             return SettingsLaunchResult.Unavailable(
                 destination = destination,
-                reason = "No Android Settings activity can handle ${intent.action}."
+                reason = "No Android Settings activity can handle ${intent.action ?: intent.component?.className}."
             )
         }
 
@@ -52,6 +74,21 @@ class SettingsIntentFactory @Inject constructor(
                 reason = "Android Settings activity disappeared before launch."
             )
         } catch (exception: SecurityException) {
+            if (destination == SettingsDestination.RADIO_INFO) {
+                val fallbackIntent = buildIntent(
+                    SettingsDestination.NETWORK_OPERATOR,
+                    activeDataSubscriptionId()
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                return try {
+                    context.startActivity(fallbackIntent)
+                    SettingsLaunchResult.Started(SettingsDestination.NETWORK_OPERATOR)
+                } catch (_: Exception) {
+                    SettingsLaunchResult.Failed(
+                        destination = destination,
+                        reason = "Android denied Phone Info and fallback Network Settings: ${exception.javaClass.simpleName}."
+                    )
+                }
+            }
             SettingsLaunchResult.Failed(
                 destination = destination,
                 reason = "Android denied the Settings hand-off: ${exception.javaClass.simpleName}."
@@ -80,6 +117,7 @@ class SettingsIntentFactory @Inject constructor(
                 SettingsDestination.NETWORK_OPERATOR -> Settings.ACTION_NETWORK_OPERATOR_SETTINGS
                 SettingsDestination.WIFI -> Settings.ACTION_WIFI_SETTINGS
                 SettingsDestination.WIRELESS -> Settings.ACTION_WIRELESS_SETTINGS
+                SettingsDestination.RADIO_INFO -> Settings.ACTION_NETWORK_OPERATOR_SETTINGS
             }
     }
 }

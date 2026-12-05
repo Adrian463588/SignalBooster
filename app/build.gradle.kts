@@ -43,6 +43,7 @@ android {
 
     buildFeatures {
         compose = true
+        aidl = true
     }
 
     composeOptions {
@@ -95,6 +96,10 @@ dependencies {
     
     // DataStore for settings
     implementation("androidx.datastore:datastore-preferences:1.0.0")
+
+    // Shizuku / Sui privilege bridge
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     
     // Network monitoring
     implementation("androidx.lifecycle:lifecycle-livedata-ktx:2.7.0")

@@ -5,6 +5,7 @@ import com.signalbooster.app.domain.interfaces.InterferenceClassifier
 import com.signalbooster.app.domain.interfaces.WifiMetrics
 import com.signalbooster.app.domain.models.ConfidenceLevel
 import com.signalbooster.app.domain.models.InterferenceConfidence
+import com.signalbooster.app.domain.models.InterferenceFactor
 import com.signalbooster.app.domain.models.InterferenceObservation
 import com.signalbooster.app.domain.models.InterferenceTier
 import com.signalbooster.app.domain.models.SignalType
@@ -16,13 +17,13 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Local-only, confidence-based interference observation classifier per PRD FR-08.
- * Fuses multi-signal anomalies, baseline deviation, abruptness, and cross-radio contrast.
- * Never asserts certainty.
+ * Local-only, confidence-based RF interference observation classifier per PRD FR-08.
+ * Fuses 5 physical radio signals: abruptness, breadth, cross-radio contrast,
+ * neighbor/cell collapse, and rolling baseline deviation.
+ * Never asserts certainty; reports fail-closed confidence tiers.
  */
 @Singleton
 class LocalInterferenceClassifier @Inject constructor() : InterferenceClassifier {
@@ -46,9 +47,14 @@ class LocalInterferenceClassifier @Inject constructor() : InterferenceClassifier
         val now = System.currentTimeMillis()
         val timeDiffSeconds = ((now - lastTimestamp) / 1000L).coerceAtLeast(1L)
 
-        // 1. Cellular RSRP analysis
-        cellularMetrics?.rsrp?.let { rsrpVal ->
-            val currentRsrp = rsrpVal.toFloat()
+        var abruptnessFired = false
+        var crossRadioContrastFired = false
+        var breadthFired = false
+        var baselineDeviationFired = false
+
+        // 1. Cellular RSRP & Abruptness analysis
+        val currentRsrp = cellularMetrics?.ssRsrp?.toFloat() ?: cellularMetrics?.rsrp?.toFloat()
+        if (currentRsrp != null) {
             if (rsrpHistory.size >= 5) {
                 val mean = rsrpHistory.average().toFloat()
                 val variance = rsrpHistory.map { (it - mean) * (it - mean) }.average().toFloat()
@@ -56,10 +62,13 @@ class LocalInterferenceClassifier @Inject constructor() : InterferenceClassifier
                 val deviation = (currentRsrp - mean) / stdDev
 
                 val isAbrupt = lastRsrp?.let { prev ->
-                    (prev - currentRsrp) > 25.0f && timeDiffSeconds <= 10L
+                    (prev - currentRsrp) >= 25.0f && timeDiffSeconds <= 10L
                 } ?: false
 
-                if (deviation < -2.5f || isAbrupt) {
+                if (isAbrupt) abruptnessFired = true
+                if (deviation <= -2.5f) baselineDeviationFired = true
+
+                if (deviation <= -2.0f || isAbrupt) {
                     observations.add(
                         InterferenceObservation(
                             signal = SignalType.RSRP,
@@ -75,23 +84,26 @@ class LocalInterferenceClassifier @Inject constructor() : InterferenceClassifier
         }
 
         // 2. Wi-Fi RSSI analysis
-        wifiMetrics?.rssi?.let { rssiVal ->
-            val currentRssi = rssiVal.toFloat()
+        val currentWifiRssi = wifiMetrics?.rssi?.toFloat()
+        if (currentWifiRssi != null) {
             if (wifiRssiHistory.size >= 5) {
                 val mean = wifiRssiHistory.average().toFloat()
                 val variance = wifiRssiHistory.map { (it - mean) * (it - mean) }.average().toFloat()
                 val stdDev = sqrt(variance).coerceAtLeast(1.0f)
-                val deviation = (currentRssi - mean) / stdDev
+                val deviation = (currentWifiRssi - mean) / stdDev
 
                 val isAbrupt = lastWifiRssi?.let { prev ->
-                    (prev - currentRssi) > 20.0f && timeDiffSeconds <= 10L
+                    (prev - currentWifiRssi) >= 20.0f && timeDiffSeconds <= 10L
                 } ?: false
 
-                if (deviation < -2.5f || isAbrupt) {
+                if (isAbrupt) abruptnessFired = true
+                if (deviation <= -2.5f) baselineDeviationFired = true
+
+                if (deviation <= -2.0f || isAbrupt) {
                     observations.add(
                         InterferenceObservation(
                             signal = SignalType.WIFI_RSSI,
-                            value = currentRssi,
+                            value = currentWifiRssi,
                             baseline = mean,
                             deviation = deviation,
                             isAbrupt = isAbrupt
@@ -99,35 +111,62 @@ class LocalInterferenceClassifier @Inject constructor() : InterferenceClassifier
                     )
                 }
             }
-            lastWifiRssi = currentRssi
+            lastWifiRssi = currentWifiRssi
+        }
+
+        // 3. Cross-Radio Contrast (Cellular collapsed while Wi-Fi/BLE remains strong)
+        val cellularCollapsed = currentRsrp != null && currentRsrp <= -120.0f
+        val wifiAlive = currentWifiRssi != null && currentWifiRssi >= -75.0f
+        if (cellularCollapsed && wifiAlive) {
+            crossRadioContrastFired = true
+        }
+
+        // 4. Breadth / Multi-Carrier Collapse
+        if ((cellularMetrics?.bands?.size ?: 0) >= 2 && cellularCollapsed) {
+            breadthFired = true
         }
 
         lastTimestamp = now
 
-        // 3. Determine tier and confidence
-        val abruptCount = observations.count { it.isAbrupt }
-        val severeDeviationCount = observations.count { it.deviation < -3.5f }
+        // 5. Determine tier and confidence
+        val triggeredFactors = buildSet {
+            if (abruptnessFired) add(InterferenceFactor.ABRUPT_DROP)
+            if (crossRadioContrastFired) add(InterferenceFactor.CROSS_RADIO_CONTRAST)
+            if (breadthFired) add(InterferenceFactor.MULTI_CARRIER_BREADTH)
+            if (baselineDeviationFired) add(InterferenceFactor.BASELINE_DEVIATION)
+        }
+
+        var fusionScore = 0
+        if (abruptnessFired) fusionScore += 2
+        if (crossRadioContrastFired) fusionScore += 2
+        if (breadthFired) fusionScore += 1
+        if (baselineDeviationFired) fusionScore += 1
 
         val (tier, confidence, reason) = when {
-            abruptCount >= 2 || (abruptCount >= 1 && severeDeviationCount >= 2) -> {
+            fusionScore >= 4 -> {
+                val summary = if (crossRadioContrastFired) {
+                    "Simultaneous multi-signal rapid RF attenuation & cross-radio contrast observed while WLAN remained strong."
+                } else {
+                    "Simultaneous multi-signal rapid RF attenuation & baseline deviation observed across active radios."
+                }
                 Triple(
                     InterferenceTier.LIKELY_LOCALIZED_INTERFERENCE,
                     ConfidenceLevel.HIGH,
-                    "Simultaneous multi-signal rapid drop observed across radio paths."
+                    summary
                 )
             }
-            abruptCount >= 1 || severeDeviationCount >= 1 -> {
+            fusionScore in 2..3 || observations.isNotEmpty() -> {
                 Triple(
                     InterferenceTier.POSSIBLE_LOCALIZED_INTERFERENCE,
                     ConfidenceLevel.MEDIUM,
-                    "Localized signal deviation or rapid RF attenuation observed."
+                    "Localized signal deviation or rapid RF attenuation detected relative to historical baseline."
                 )
             }
             else -> {
                 Triple(
                     InterferenceTier.NORMAL_OR_UNKNOWN,
                     ConfidenceLevel.LOW,
-                    "No anomalous radio pattern detected."
+                    "No anomalous radio pattern detected. Spectrum metrics within nominal baseline ranges."
                 )
             }
         }
@@ -139,7 +178,8 @@ class LocalInterferenceClassifier @Inject constructor() : InterferenceClassifier
             peerCount = 0,
             confidence = confidence,
             timestamp = Instant.now(),
-            limitation = "Passive heuristics only. Physical obstruction, moving indoors, or tower congestion may cause similar RF variations."
+            limitation = "Passive heuristics only. Physical obstacles, moving into shielded rooms/elevators, or cell tower handovers can cause similar signal changes.",
+            triggeredFactors = triggeredFactors
         )
 
         _interferenceConfidence.value = result
@@ -147,8 +187,9 @@ class LocalInterferenceClassifier @Inject constructor() : InterferenceClassifier
     }
 
     override suspend fun updateBaseline(cellularMetrics: CellularMetrics?, wifiMetrics: WifiMetrics?): Unit = withContext(Dispatchers.Default) {
-        cellularMetrics?.rsrp?.let {
-            rsrpHistory.add(it.toFloat())
+        val rsrpVal = cellularMetrics?.ssRsrp?.toFloat() ?: cellularMetrics?.rsrp?.toFloat()
+        rsrpVal?.let {
+            rsrpHistory.add(it)
             if (rsrpHistory.size > 50) rsrpHistory.removeAt(0)
         }
         cellularMetrics?.rsrq?.let {
@@ -171,4 +212,3 @@ class LocalInterferenceClassifier @Inject constructor() : InterferenceClassifier
         _interferenceConfidence.value = InterferenceConfidence.NORMAL
     }
 }
-

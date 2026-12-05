@@ -74,6 +74,7 @@ data class DeviceSupport(
     val oem: String? = null,
     val model: String? = null,
     val androidVersion: Int = 0,
+    val chipsetFamily: String? = null,
     val isModifyPhoneStateGranted: Boolean = false,
     val isBluetoothPrivilegedGranted: Boolean = false
 )

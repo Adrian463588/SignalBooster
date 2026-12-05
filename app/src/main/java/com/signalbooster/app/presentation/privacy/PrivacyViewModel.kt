@@ -28,6 +28,10 @@ class PrivacyViewModel @Inject constructor(
     val uiState: StateFlow<PrivacyUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            radioTelemetrySource.startCollection()
+        }
+
         // Collect Privacy Posture
         viewModelScope.launch {
             radioTelemetrySource.privacyPosture.collect { posture ->

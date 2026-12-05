@@ -74,7 +74,8 @@ data class PrivacyPosture(
 data class BluetoothPosture(
     val isEnabled: Boolean,
     val isDiscoverable: Boolean,
-    val connectionState: BluetoothConnectionState
+    val connectionState: BluetoothConnectionState,
+    val hasPermission: Boolean = true
 )
 
 enum class BluetoothConnectionState {
@@ -164,6 +165,13 @@ data class BleCorroborationState(
     val uptimeSeconds: Long
 )
 
+enum class InterferenceFactor {
+    ABRUPT_DROP,
+    CROSS_RADIO_CONTRAST,
+    BASELINE_DEVIATION,
+    MULTI_CARRIER_BREADTH
+}
+
 /**
  * Confidence-based interference observation per FR-08.
  */
@@ -174,7 +182,8 @@ data class InterferenceConfidence(
     val peerCount: Int = 0,
     val confidence: ConfidenceLevel,
     val timestamp: Instant = Instant.now(),
-    val limitation: String
+    val limitation: String,
+    val triggeredFactors: Set<InterferenceFactor> = emptySet()
 ) {
     companion object {
         val NORMAL = InterferenceConfidence(

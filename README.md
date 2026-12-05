@@ -1,219 +1,160 @@
-<div align="center">
+<p align="center">
+  <img src="assets/banner.jpg" alt="SignalBooster Banner" width="100%" />
+</p>
 
-# 📶 SignalBooster
+<h1 align="center">SignalBooster</h1>
 
-**Resilient Android Connectivity Diagnostics, QoE Analysis & Privacy Resilience**
+<p align="center">
+  <strong>Android network diagnostics, real-world quality testing, and local privacy checks</strong>
+</p>
 
-[![Kotlin](https://img.shields.io/badge/Kotlin-1.9.20-blue.svg?logo=kotlin)](https://kotlinlang.org)
-[![Android Min SDK](https://img.shields.io/badge/Min%20SDK-31%20(Android%2012)-green.svg?logo=android)](https://developer.android.com)
-[![Target SDK](https://img.shields.io/badge/Target%20SDK-34%20(Android%2014)-green.svg?logo=android)](https://developer.android.com)
-[![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose%20%2F%20Material%203-4285F4.svg?logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
-[![Hilt](https://img.shields.io/badge/DI-Hilt%202.50-orange.svg)](https://dagger.dev/hilt/)
-[![CI / DevSecOps](https://img.shields.io/badge/DevSecOps-GitHub%20Actions-brightgreen.svg?logo=githubactions)](https://github.com/Adrian463588/SignalBooster/actions)
-[![License](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-
-*A local-first, privacy-respecting Android application designed to diagnose network connectivity, evaluate Quality of Experience (QoE), detect signal anomalies, and provide acoustic privacy aids in congested or untrusted environments.*
+<p align="center">
+  <a href="https://developer.android.com/about/versions/12"><img src="https://img.shields.io/badge/Android-12%2B%20(API%2031)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 12+" /></a>
+  <a href="https://kotlinlang.org/"><img src="https://img.shields.io/badge/Kotlin-1.9.20-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 1.9.20" /></a>
+  <a href="https://developer.android.com/jetpack/compose"><img src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose Material 3" /></a>
+  <a href="https://shizuku.rikka.app/"><img src="https://img.shields.io/badge/Shizuku-13.1.5-FF9800?style=flat-square" alt="Shizuku 13.1.5" /></a>
+  <a href=".github/workflows/devsecops-ci.yml"><img src="https://github.com/Adrian463588/SignalBooster/actions/workflows/devsecops-ci.yml/badge.svg" alt="DevSecOps CI Pipeline" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" alt="MIT License" /></a>
+</p>
 
 ---
 
-</div>
+Signal bars on a phone only measure signal strength from the nearest tower or router. They do not tell you if a connection can actually load a page, stay stable in a crowded venue, or behave as expected.
 
-## 📱 Live Screenshots & UI Showcase
+**SignalBooster** checks whether your Wi-Fi, LTE, or 5G connection actually works, compares connection quality using small HTTP probes, and monitors unusual connection behavior locally on your device.
 
-<div align="center">
+> [!NOTE]
+> SignalBooster is strictly a diagnostic and local privacy aid. It **cannot** boost cellular tower signal physically, invent coverage where none exists, or disrupt nearby radios. See [SECURITY.md](SECURITY.md) for the full safety contract.
 
-| 📊 Live QoE Dashboard | 📡 Diagnostics & Telemetry | 👥 Crowd Mode Band Analysis |
+---
+
+## What It Does
+
+- **Real Connection Quality (QoE Score):** Sends lightweight HTTP `204` checks (`https://www.cloudflare.com/generate_204` by default, configurable in Settings) to measure actual round-trip latency, jitter, and packet loss.
+- **Foreground Connection Stabilizer:** Runs an optional user-visible foreground service that checks connection responsiveness and detects stalls before downloads or calls fail silently.
+- **Radio & Wi-Fi Diagnostics:** Displays live link details from Android's `ConnectivityManager`, `WifiManager`, and `TelephonyManager` — including LTE/5G band info, RSRP/RSRQ/RSSNR metrics, link speed, and Wi-Fi security type — while showing `Unavailable` or `Permission Required` whenever data is missing instead of guessing values.
+- **Crowd Mode Recovery Advice:** Detects congested networks by pairing poor latency with strong signal bars, then recommends safe actions (such as switching Wi-Fi/mobile settings or switching LTE/5G mode when permitted).
+- **Local Privacy & Interference Posture:** Evaluates sudden signal drops, disconnect bursts, and baseline deviations locally on-device using explicit evidence flags rather than black-box alerts.
+- **Speaker-Only Acoustic Masking:** Plays adjustable noise or tonal patterns out of your device speaker as an optional local audio mask. Uses audio output only — `RECORD_AUDIO` is not requested in the app.
+- **Capability & Shizuku Inspector:** Separately checks package visibility, running Shizuku binder state (`pingBinder()`), granted permission, Sui/Root availability, and SoC family, only enabling allowlisted actions with an explicit confirmation prompt.
+
+---
+
+## Ethical & Safety Commitments
+
+| What SignalBooster Does | What SignalBooster Never Does |
+| :--- | :--- |
+| Measures real latency, jitter, and packet loss via allowlisted HTTP 204 probes | Never injects packets, deauthenticates clients, or interferes with RF spectrum |
+| Keeps all telemetry, baselines, and audio generation strictly on-device | Never uploads location, BSSIDs, cell IDs, raw audio, or third-party MACs |
+| Uses Android output audio (`AudioTrack`) with capped volume and clear UI controls | Never requests microphone access (`RECORD_AUDIO`) or locks other apps' mics |
+| Restricts elevated Shizuku/Root helpers to fixed, typed, user-confirmed actions | Never accepts arbitrary shell commands from the UI or fakes failed modem changes |
+
+---
+
+## Screenshots
+
+| Dashboard & QoE Probe | Radio Diagnostics | Crowd Mode Recovery |
 | :---: | :---: | :---: |
-| <img src="screenshots/dashboard_live.png" width="240" alt="Dashboard Live QoE Probe" /> | <img src="screenshots/diagnostics_live.png" width="240" alt="Diagnostics & Telemetry" /> | <img src="screenshots/crowd_live.png" width="240" alt="Crowd Mode Band Analysis" /> |
+| <img src="screenshots/01_dashboard_live_probe.png" alt="Dashboard and QoE Probe" width="250" /> | <img src="screenshots/02_diagnostics_telemetry.png" alt="Diagnostics Telemetry" width="250" /> | <img src="screenshots/03_crowd_mode.png" alt="Crowd Mode" width="250" /> |
 
-| 🛡️ Privacy & Acoustic Masking | ⚙️ Settings & Data Wipe | ⚡ Privilege & Capability Inspector |
-| :---: | :---: | :---: |
-| <img src="screenshots/privacy_live.png" width="240" alt="Privacy & Acoustic Masking" /> | <img src="screenshots/settings_live.png" width="240" alt="Settings & Transparency" /> | <img src="screenshots/capability_live.png" width="240" alt="Privilege & Capabilities Inspector" /> |
-
-</div>
+| Defensive Privacy Posture | Acoustic Masking Output | Capability & Shizuku Inspector | Probe Settings |
+| :---: | :---: | :---: | :---: |
+| <img src="screenshots/04_privacy.png" alt="Privacy Posture" width="210" /> | <img src="screenshots/03_acoustic_masking_visualizer.png" alt="Acoustic Masking" width="210" /> | <img src="screenshots/05_capabilities_inspector.png" alt="Capabilities Inspector" width="210" /> | <img src="screenshots/05_settings.png" alt="Settings" width="210" /> |
 
 ---
 
-## 📌 Project Overview
+## Capability Tiers
 
-In congested RF environments (such as conferences, transportation hubs, campuses, and festivals), mobile devices often display high signal bar indicators (strong RSSI) while experiencing severe packet loss, captive portal dead-ends, or transport-layer stalls.
+SignalBooster adapts cleanly to what your phone and permissions allow:
 
-**SignalBooster** solves this by providing:
-1. **Measured QoE Metrics**: Replaces misleading raw RSSI indicators with real-world Quality of Experience (latency, DNS resolution speed, jitter, and transport health) across Wi-Fi, LTE, and 5G.
-2. **Resilience & Recovery**: Offers safe, public API-driven network recovery recommendations to resolve dead gateways and roaming stalls.
-3. **Defensive Signal Observation**: Uses pure-Kotlin rule engines to detect sudden signal degradation and suspicious interference patterns with transparent confidence levels.
-4. **Local Acoustic Masking**: Provides an on-demand, local acoustic privacy aid using synthetic sound generation (white, pink, and brown noise) with volume guardrails.
+1. **Standard Android Tier (Default):** Works out of the box on Android 12+ (`API 31+`) using public `ConnectivityManager`, `WifiManager`, `TelephonyManager`, Settings hand-offs, and local foreground services.
+2. **Optional Shizuku / Sui / Root Tier:** Uses `dev.rikka.shizuku` (`13.1.5`) with a typed AIDL user service (`ISignalPrivilegeService`) or allowlisted root invocations (`su`) for supported actions such as setting allowed cellular network types (`ALLOWED_NETWORK_TYPES_REASON_USER`) or resetting data/Wi-Fi state after confirmation. Any unsupported chipset action fails closed and tells you why.
 
 ---
 
-## 🛡️ Platform Safety & Ethical Boundary
-
-> [!IMPORTANT]
-> **Strictly Defensive by Design:**
-> - **Zero RF Jamming / Disruption:** SignalBooster strictly adheres to radio communication laws and platform safety rules. It does **not** transmit radio jamming signals, inject 802.11 deauthentication frames, or disrupt third-party devices.
-> - **No Unvalidated Elevated Execution:** All privileged capabilities (via Shizuku) are typed, strictly allowlisted, and require explicit user consent.
-> - **Zero Telemetry / Local-Only:** All signal analysis, QoE probes, and masking execute entirely on-device. No GPS coordinates, BSSIDs, IMSIs, MAC addresses, or audio recordings are stored or uploaded.
-
----
-
-## ✨ Key Features
-
-- 📊 **Real-Time Connectivity Stabilizer**: Live monitoring of default network capabilities, transport type (Wi-Fi, Cellular, VPN), validation status, Gateway IP, DNS servers, and MTU link properties with isolated gateway stall detection.
-- ⏱️ **Adaptive Keep-Alive Engine**: Low-overhead connection heartbeat with bounded exponential backoff intervals (`1s -> 2s -> 4s -> 8s -> 15s -> 30s`), preventing TCP idle timeouts without artificial traffic loops.
-- 🔄 **9-Stage Reconnection State Machine**: Hysteresis-governed recovery coordinator (`HEALTHY -> DEGRADED -> VERIFYING -> RECOVERING -> VALIDATING`) with 30s dwell time to prevent oscillating network flips and dual-SIM `EXTRA_SUB_ID` support.
-- 📡 **4G / 5G NR Band Steering Engine**: Real-time extraction of RSRP, RSRQ, SINR, CQI, EARFCN/NR-ARFCN, operating bands, bandwidth, and 5G NSA vs SA state with dynamic RAT transition advice.
-- 👥 **Crowded Place Booster & Congestion Inference**: 3GPP sector saturation detection distinguishing weak coverage from overloaded cells, Wi-Fi 2.4GHz vs 5GHz channel congestion, and multi-endpoint fallback.
-- 🔍 **Anomaly & Interference Classifier**: Multi-metric anomaly scoring engine that categorizes observations into confidence tiers (`LOW`, `MEDIUM`, `HIGH`) with clear, plain-language explanations.
-- 🎛️ **Capability Tiering (Normal & Shizuku)**: Seamless fallback to standard public Android APIs, with optional Shizuku-assisted diagnostics for advanced power users.
-- 🔊 **Acoustic Privacy Generator**: Local acoustic masking sound generator powered by `AudioTrack` with voice-cadence amplitude modulation, volume capping, and foreground notification controls.
-
----
-
-## 🏗️ Architecture & Tech Stack
-
-SignalBooster is built following **Clean Architecture** and **MVVM with Unidirectional Data Flow (UDF)** principles:
-
-```text
-User Event / UI
-      │
-      ▼
-Presentation Layer (ViewModels, Immutable UI StateFlows)
-      │
-      ▼
-Domain Layer (Pure Kotlin Use Cases, Anomaly Classifiers, Domain Models)
-      │
-      ▼
-Data & Platform Layer (Repositories, ConnectivityManager, TelephonyManager, Shizuku Gateway)
-```
-
-### Technology Stack
-
-| Component | Technology | Description |
-| :--- | :--- | :--- |
-| **Language** | Kotlin 1.9.20 | JVM Target 17 |
-| **UI Framework** | Jetpack Compose | Declarative UI with Material Design 3 |
-| **Dependency Injection** | Dagger Hilt 2.50 | Annotation processing with KSP |
-| **Asynchronous Engine** | Kotlin Coroutines & Flow | `StateFlow` / `SharedFlow` reactive streams |
-| **Local Storage** | Jetpack DataStore | Typed preferences storage |
-| **Privilege Bridge** | Shizuku API | Typed Binder interface for optional advanced diagnostics |
-| **Testing** | JUnit 4, Turbine, Coroutines Test | Unit test suites & state flow assertion |
-| **CI/CD & DevSecOps** | GitHub Actions | Automated Lint, Unit Tests, Gitleaks, and CodeQL |
-
----
-
-## 📂 Project Structure
-
-```text
-SignalBooster/
-├── app/
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── java/com/signalbooster/app/
-│   │   │   │   ├── data/           # DataStore preferences & repository implementations
-│   │   │   │   ├── di/             # Hilt dependency injection modules
-│   │   │   │   ├── domain/         # Pure Kotlin models, use cases, & classifiers
-│   │   │   │   ├── platform/       # Android system adapters (Telephony, Connectivity, Audio)
-│   │   │   │   ├── presentation/   # ViewModels & UI state definitions
-│   │   │   │   ├── privacy/        # Interference detection & acoustic masking engines
-│   │   │   │   ├── privilege/      # Shizuku permission & typed action gateway
-│   │   │   │   ├── ui/             # Jetpack Compose screens, components, & theme
-│   │   │   │   ├── MainActivity.kt
-│   │   │   │   └── SignalBoosterApplication.kt
-│   │   │   └── AndroidManifest.xml
-│   │   └── test/                   # Unit test suite (Viewmodels, Domain, Privacy)
-│   ├── build.gradle.kts
-│   └── proguard-rules.pro
-├── .github/
-│   └── workflows/                  # DevSecOps CI/CD Pipelines
-├── .githooks/                      # Shift-Left Pre-Commit Security Guard Hooks
-├── PRD.md                          # Product Requirements Document
-├── AGENTS.md                       # Agent & Engineering Guidelines
-├── DESIGN.md                       # Material 3 Expressive & Anti-Slop Directive
-├── SECURITY.md                     # Security & Vulnerability Disclosure Policy
-├── build.gradle.kts
-└── settings.gradle.kts
-```
-
----
-
-## 🚀 Getting Started & Installation
+## Quick Start (Build from Source)
 
 ### Prerequisites
 
-- **Android Studio**: Hedgehog (2023.1.1) or newer
-- **JDK**: Java Development Kit 17 (Eclipse Temurin or Zulu recommended)
-- **Android SDK**: API Level 31 minimum (Android 12), API Level 34 target (Android 14)
-- **Device / Emulator**: Physical Android device recommended for full cellular and telephony telemetry.
+- **JDK 17**
+- **Android SDK** (`compileSdk 34`, `minSdk 31`)
+- **Android Studio** (or Gradle CLI wrapper included in this repository)
 
-### Installation Steps
+### Build Commands
 
-1. **Clone the Repository:**
-   ```bash
-   git clone https://github.com/Adrian463588/SignalBooster.git
-   cd SignalBooster
-   ```
+```bash
+# Clone the repository
+git clone https://github.com/Adrian463588/SignalBooster.git
+cd SignalBooster
 
-2. **Open in Android Studio:**
-   - Launch Android Studio.
-   - Select **Open** and choose the `SignalBooster` root folder.
-   - Allow Gradle to sync dependencies automatically.
+# Enable the repository pre-commit safety hook (recommended for contributors)
+git config core.hooksPath .githooks
 
-3. **Build the Project:**
-   ```bash
-   # On Windows (PowerShell):
-   .\gradlew.bat assembleDebug
+# Build the debug APK
+./gradlew assembleDebug
+```
 
-   # On Linux / macOS:
-   ./gradlew assembleDebug
-   ```
+On Windows PowerShell:
 
-4. **Run on Device or Emulator:**
-   - Connect your Android device via USB (with USB Debugging enabled).
-   - Click **Run 'app'** (or press `Shift + F10`) in Android Studio.
+```powershell
+.\gradlew.bat assembleDebug
+```
+
+The generated APK will be written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
-## 🧪 Testing & DevSecOps Verification
+## Verification & Testing
 
-To ensure stability and code security, run the automated verification gates locally before submitting changes:
+Run the local quality gates used by [DevSecOps CI Pipeline](.github/workflows/devsecops-ci.yml):
 
 ```bash
-# 1. Run Unit Test Suite
-.\gradlew.bat testDebugUnitTest
+# Run JVM unit tests
+./gradlew testDebugUnitTest
 
-# 2. Run Android Lint (Static Analysis)
-.\gradlew.bat lintDebug
+# Run Android Lint checks
+./gradlew lintDebug
 
-# 3. Assemble Release / Debug APK
-.\gradlew.bat assembleDebug
+# Compile the debug APK
+./gradlew assembleDebug
+```
+
+When a physical Android device or emulator (`API 31+`) is connected over ADB, run instrumentation checks with:
+
+```bash
+./gradlew connectedDebugAndroidTest
 ```
 
 ---
 
-## 🤝 Contributing
+## Project Layout
 
-Contributions are welcome! Please follow these steps:
-1. Fork the repository.
-2. Create a descriptive feature branch (`git checkout -b feat/connectivity-probe-enhancement`).
-3. Adhere to Clean Architecture and avoid prohibited coding patterns defined in [`AGENTS.md`](AGENTS.md).
-4. Ensure all unit tests and lint checks pass.
-5. Open a Pull Request against the `main` branch.
+```text
+.
+├── .github/workflows/           # DevSecOps CI security checks, unit tests, lint, and build
+├── .githooks/                   # Local pre-commit safety hook (secret and boundary checks)
+├── app/src/main/
+│   ├── aidl/com/signalbooster/app/privilege/   # Typed Shizuku Binder AIDL contract
+│   ├── java/com/signalbooster/app/
+│   │   ├── ui/theme/            # Material 3 color palette and typography tokens
+│   │   ├── presentation/        # Compose screens, ViewModels, UI states, and navigation
+│   │   ├── domain/              # Pure-Kotlin models, probe allowlist, and contracts
+│   │   ├── data/                # DataStore settings repository
+│   │   ├── platform/            # Connectivity, Wi-Fi, Telephony, probe, and FGS adapters
+│   │   ├── privacy/             # Interference classifier and speaker acoustic masking
+│   │   ├── privilege/           # Shizuku/Root gateway, UserService, and radio controller
+│   │   └── di/                  # Dagger Hilt bindings
+│   └── res/                     # Adaptive icons, strings, and XML backup/data rules
+├── app/src/test/                # JVM unit tests (QoE, classifier, ViewModels, privilege)
+├── assets/banner.jpg            # Repository header banner
+├── screenshots/                 # App UI captures
+├── LICENSE                      # MIT License
+└── SECURITY.md                  # Security policy and reporting instructions
+```
 
 ---
 
-## 📄 License
+## Author & License
 
-This project is licensed under the [MIT License](LICENSE).
-
----
-
-<div align="center">
-
-### ✍️ Author & Maintainer
-
-**Dibuat oleh Adrian Syah Abidin**  
-*Lead Developer & Maintainer*
-
-[![GitHub Profile](https://img.shields.io/badge/GitHub-Adrian463588-181717?style=flat&logo=github)](https://github.com/Adrian463588)
-
-</div>
+- **Author:** [Adrian Syah Abidin](https://github.com/Adrian463588)
+- **License:** [MIT License](LICENSE)

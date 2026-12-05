@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.signalbooster.app.domain.interfaces.SettingsRepository
+import com.signalbooster.app.domain.models.AllowedProbeEndpoints
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -42,7 +43,9 @@ class DataStoreSettingsRepository @Inject constructor(
     }
 
     override val probeEndpoint: Flow<String> = context.dataStore.data.map { preferences ->
-        preferences[PreferencesKeys.PROBE_ENDPOINT] ?: "https://connectivitycheck.gstatic.com/generate_204"
+        AllowedProbeEndpoints.resolveOrDefault(
+            preferences[PreferencesKeys.PROBE_ENDPOINT] ?: AllowedProbeEndpoints.DEFAULT_URL
+        )
     }
 
     override val isAdaptiveMonitoringEnabled: Flow<Boolean> = context.dataStore.data.map { preferences ->
@@ -62,14 +65,7 @@ class DataStoreSettingsRepository @Inject constructor(
     }
 
     override suspend fun setProbeEndpoint(endpoint: String) {
-        // Enforce safe allowlisted domains
-        val safeEndpoints = listOf(
-            "https://connectivitycheck.gstatic.com/generate_204",
-            "https://1.1.1.1",
-            "https://www.google.com/generate_204",
-            "https://cloudflare.com"
-        )
-        val validEndpoint = if (safeEndpoints.any { endpoint.startsWith(it) }) endpoint else safeEndpoints.first()
+        val validEndpoint = AllowedProbeEndpoints.resolveOrDefault(endpoint)
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.PROBE_ENDPOINT] = validEndpoint
         }

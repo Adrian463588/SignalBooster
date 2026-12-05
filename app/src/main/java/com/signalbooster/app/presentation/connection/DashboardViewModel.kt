@@ -2,6 +2,7 @@ package com.signalbooster.app.presentation.connection
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.signalbooster.app.domain.interfaces.ConnectionStabilizer
 import com.signalbooster.app.domain.interfaces.NetworkMonitor
 import com.signalbooster.app.domain.interfaces.ProbeType
 import com.signalbooster.app.domain.interfaces.QualityProbe
@@ -9,6 +10,8 @@ import com.signalbooster.app.domain.interfaces.RecoveryCoordinator
 import com.signalbooster.app.domain.interfaces.RecoveryResultStatus
 import com.signalbooster.app.domain.interfaces.SettingsRepository
 import com.signalbooster.app.domain.models.CapabilityState
+import com.signalbooster.app.domain.models.KeepAlivePulse
+import com.signalbooster.app.domain.models.KeepAliveStatus
 import com.signalbooster.app.domain.models.NetworkRecommendation
 import com.signalbooster.app.domain.models.NetworkSnapshot
 import com.signalbooster.app.domain.models.QualityMetrics
@@ -17,11 +20,12 @@ import com.signalbooster.app.domain.models.SettingsDestination
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -33,6 +37,7 @@ class DashboardViewModel @Inject constructor(
     private val networkMonitor: NetworkMonitor,
     private val qualityProbe: QualityProbe,
     private val recoveryCoordinator: RecoveryCoordinator,
+    private val connectionStabilizer: ConnectionStabilizer,
     private val settingsRepository: SettingsRepository
 ) : ViewModel() {
 
@@ -63,6 +68,25 @@ class DashboardViewModel @Inject constructor(
         viewModelScope.launch {
             recoveryCoordinator.recoveryState.collect { recState ->
                 _uiState.update { it.copy(recoveryState = recState) }
+            }
+        }
+
+        // Collect Connection Stabilizer (Keep-Alive) status
+        viewModelScope.launch {
+            connectionStabilizer.stabilizerStatus.collect { status ->
+                _uiState.update { it.copy(stabilizerStatus = status) }
+            }
+        }
+
+        viewModelScope.launch {
+            connectionStabilizer.lastPulse.collect { pulse ->
+                _uiState.update { it.copy(lastKeepAlivePulse = pulse) }
+            }
+        }
+
+        viewModelScope.launch {
+            connectionStabilizer.pulseCount.collect { count ->
+                _uiState.update { it.copy(keepAlivePulseCount = count) }
             }
         }
 
@@ -97,6 +121,28 @@ class DashboardViewModel @Inject constructor(
         }
     }
 
+    fun toggleStabilizer() {
+        viewModelScope.launch {
+            if (_uiState.value.stabilizerStatus == KeepAliveStatus.STOPPED) {
+                _effects.emit(DashboardEffect.StartStabilizerService)
+            } else {
+                _effects.emit(DashboardEffect.StopStabilizerService)
+            }
+        }
+    }
+
+    fun triggerImmediatePulse() {
+        viewModelScope.launch {
+            connectionStabilizer.triggerImmediatePulse()
+        }
+    }
+
+    fun reportStabilizerStartBlocked() {
+        _uiState.update {
+            it.copy(lastRecoveryMessage = "Foreground service start blocked by Android battery/notification restriction.")
+        }
+    }
+
     fun runQualityProbe(probeType: ProbeType = ProbeType.HTTP) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProbing = true) }
@@ -118,8 +164,8 @@ class DashboardViewModel @Inject constructor(
     private fun startAdaptiveProbes() {
         adaptiveMonitoringJob?.cancel()
         adaptiveMonitoringJob = viewModelScope.launch {
-            settingsRepository.isAdaptiveMonitoringEnabled.collect { isAdaptiveEnabled ->
-                if (!isAdaptiveEnabled) return@collect
+            settingsRepository.isAdaptiveMonitoringEnabled.collectLatest { isAdaptiveEnabled ->
+                if (!isAdaptiveEnabled) return@collectLatest
                 var currentBackoffMs = 1000L
                 val maxBackoffMs = 30000L
 
@@ -179,6 +225,8 @@ class DashboardViewModel @Inject constructor(
 
 sealed interface DashboardEffect {
     data class OpenSettings(val destination: SettingsDestination) : DashboardEffect
+    data object StartStabilizerService : DashboardEffect
+    data object StopStabilizerService : DashboardEffect
 }
 
 data class DashboardUiState(
@@ -191,5 +239,8 @@ data class DashboardUiState(
     val monitoringCapability: CapabilityState = CapabilityState.INSUFFICIENT_DATA,
     val currentRecommendation: NetworkRecommendation? = null,
     val lastRecoveryMessage: String? = null,
-    val recoveryState: com.signalbooster.app.domain.models.RecoveryState = com.signalbooster.app.domain.models.RecoveryState.HEALTHY
+    val recoveryState: RecoveryState = RecoveryState.HEALTHY,
+    val stabilizerStatus: KeepAliveStatus = KeepAliveStatus.STOPPED,
+    val lastKeepAlivePulse: KeepAlivePulse? = null,
+    val keepAlivePulseCount: Long = 0L
 )

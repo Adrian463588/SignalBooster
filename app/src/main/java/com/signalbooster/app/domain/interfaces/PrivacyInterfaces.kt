@@ -150,3 +150,11 @@ interface AcousticMaskingController {
      */
     suspend fun adjustVolume(volumeLevel: Float)
 }
+
+/**
+ * Clean boundary interface for querying runtime permission state.
+ */
+interface PermissionChecker {
+    fun isPermissionGranted(permission: com.signalbooster.app.domain.models.Permission): Boolean
+}
+

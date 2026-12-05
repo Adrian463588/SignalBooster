@@ -3,6 +3,7 @@ package com.signalbooster.app.platform
 import com.signalbooster.app.domain.interfaces.ProbeType
 import com.signalbooster.app.domain.interfaces.QualityProbe
 import com.signalbooster.app.domain.interfaces.SettingsRepository
+import com.signalbooster.app.domain.models.AllowedProbeEndpoints
 import com.signalbooster.app.domain.models.MeasurementConfidence
 import com.signalbooster.app.domain.models.ProbeScope
 import com.signalbooster.app.domain.models.QualityMetrics
@@ -44,9 +45,9 @@ class RealQualityProbe @Inject constructor(
 
         // Read configured endpoint and budgets
         val configuredEndpoint = try {
-            settingsRepository.probeEndpoint.first()
+            AllowedProbeEndpoints.resolveOrDefault(settingsRepository.probeEndpoint.first())
         } catch (_: Exception) {
-            "https://connectivitycheck.gstatic.com/generate_204"
+            AllowedProbeEndpoints.DEFAULT_URL
         }
         val targetHost = try {
             URL(configuredEndpoint).host

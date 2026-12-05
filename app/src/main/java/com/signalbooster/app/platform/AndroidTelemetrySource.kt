@@ -34,6 +34,7 @@ import com.signalbooster.app.domain.models.WifiSecurity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,13 +70,58 @@ class AndroidTelemetrySource @Inject constructor(
     override val privacyPosture: Flow<PrivacyPosture> = _privacyPosture.asStateFlow()
 
     private var telephonyCallback: TelephonyCallback? = null
+    private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var isCollecting = false
-    private val coroutineScope = CoroutineScope(Dispatchers.IO)
+    private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        coroutineScope.launch {
+            updateWifiMetrics()
+            updateBluetoothPosture()
+            updatePermissionPosture()
+        }
+        registerNetworkObserver()
+    }
+
+    private fun registerNetworkObserver() {
+        if (networkCallback != null) return
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return
+        try {
+            val request = android.net.NetworkRequest.Builder()
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                .build()
+
+            val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    coroutineScope.launch {
+                        updateWifiMetrics()
+                        updatePermissionPosture()
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: android.net.Network, networkCapabilities: android.net.NetworkCapabilities) {
+                    coroutineScope.launch {
+                        updateWifiMetrics()
+                    }
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    coroutineScope.launch {
+                        updateWifiMetrics()
+                    }
+                }
+            }
+            networkCallback = callback
+            cm.registerNetworkCallback(request, callback)
+        } catch (_: Exception) {
+            networkCallback = null
+        }
+    }
 
     override suspend fun startCollection() {
-        if (isCollecting) return
         isCollecting = true
-
+        registerNetworkObserver()
         coroutineScope.launch {
             updateWifiMetrics()
             updateBluetoothPosture()
@@ -107,11 +153,19 @@ class AndroidTelemetrySource @Inject constructor(
     private fun startCellularTelemetry() {
         val tm = telephonyManager ?: return
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && hasPhonePermission() && hasLocationPermission()) {
+        if (hasPhonePermission() && hasLocationPermission()) {
             try {
+                telephonyCallback?.let {
+                    try {
+                        tm.unregisterTelephonyCallback(it)
+                    } catch (_: Exception) {}
+                    telephonyCallback = null
+                }
+
                 abstract class MultiTelephonyCallback : TelephonyCallback(), 
                     TelephonyCallback.CellInfoListener,
-                    TelephonyCallback.DisplayInfoListener
+                    TelephonyCallback.DisplayInfoListener,
+                    TelephonyCallback.SignalStrengthsListener
 
                 telephonyCallback = object : MultiTelephonyCallback() {
                     override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>) {
@@ -130,6 +184,12 @@ class AndroidTelemetrySource @Inject constructor(
                         }
                         tm.allCellInfo?.let { processCellInfo(it) }
                     }
+
+                    override fun onSignalStrengthsChanged(signalStrength: android.telephony.SignalStrength) {
+                        coroutineScope.launch {
+                            processSignalStrengths(signalStrength)
+                        }
+                    }
                 }
                 tm.registerTelephonyCallback(context.mainExecutor, telephonyCallback as TelephonyCallback)
 
@@ -142,6 +202,54 @@ class AndroidTelemetrySource @Inject constructor(
         } else {
             fallbackCellularMetrics()
         }
+    }
+
+    private fun processSignalStrengths(signalStrength: android.telephony.SignalStrength) {
+        var rsrp: Int? = null
+        var rsrq: Int? = null
+        var rssnr: Int? = null
+        var ssRsrp: Int? = null
+        var ssRsrq: Int? = null
+        var ssSinr: Int? = null
+        var cqi: Int? = null
+
+        for (strength in signalStrength.cellSignalStrengths) {
+            if (strength is CellSignalStrengthNr) {
+                ssRsrp = strength.ssRsrp.takeIf { it != CellInfo.UNAVAILABLE }
+                ssRsrq = strength.ssRsrq.takeIf { it != CellInfo.UNAVAILABLE }
+                ssSinr = strength.ssSinr.takeIf { it != CellInfo.UNAVAILABLE }
+                cqi = strength.csiCqiTableIndex.takeIf { it != CellInfo.UNAVAILABLE }
+            } else if (strength is CellSignalStrengthLte) {
+                rsrp = strength.rsrp.takeIf { it != CellInfo.UNAVAILABLE }
+                rsrq = strength.rsrq.takeIf { it != CellInfo.UNAVAILABLE }
+                rssnr = strength.rssnr.takeIf { it != CellInfo.UNAVAILABLE }
+                cqi = strength.cqi.takeIf { it != CellInfo.UNAVAILABLE }
+            }
+        }
+
+        val current = _cellularMetrics.value
+        val updatedRsrp = ssRsrp ?: rsrp ?: current.ssRsrp ?: current.rsrp
+        val updatedSinr = ssSinr ?: rssnr ?: current.ssSinr ?: current.rssnr
+        val updatedRsrq = ssRsrq ?: rsrq ?: current.ssRsrq ?: current.rsrq
+
+        val hasEvidence = updatedRsrp != null && updatedSinr != null && updatedRsrq != null
+        val isCongested = if (hasEvidence) {
+            (updatedRsrp ?: -100) > -100 && ((updatedSinr ?: 10) < 5 || (updatedRsrq ?: 0) < -14)
+        } else {
+            false
+        }
+
+        _cellularMetrics.value = current.copy(
+            rsrp = rsrp ?: current.rsrp,
+            rsrq = rsrq ?: current.rsrq,
+            rssnr = rssnr ?: current.rssnr,
+            ssRsrp = ssRsrp ?: current.ssRsrp,
+            ssRsrq = ssRsrq ?: current.ssRsrq,
+            ssSinr = ssSinr ?: current.ssSinr,
+            cqi = cqi ?: current.cqi,
+            isCongested = isCongested,
+            hasCongestionEvidence = hasEvidence
+        )
     }
 
     private fun processCellInfo(cellInfoList: List<CellInfo>) {
@@ -162,24 +270,20 @@ class AndroidTelemetrySource @Inject constructor(
 
         for (info in cellInfoList) {
             if (info.isRegistered) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info is CellInfoNr) {
+                if (info is CellInfoNr) {
                     val signalStrength = info.cellSignalStrength as? CellSignalStrengthNr
                     signalStrength?.let {
                         ssRsrp = it.ssRsrp.takeIf { v -> v != CellInfo.UNAVAILABLE }
                         ssRsrq = it.ssRsrq.takeIf { v -> v != CellInfo.UNAVAILABLE }
                         ssSinr = it.ssSinr.takeIf { v -> v != CellInfo.UNAVAILABLE }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            cqi = it.csiCqiTableIndex.takeIf { v -> v != CellInfo.UNAVAILABLE }
-                        }
+                        cqi = it.csiCqiTableIndex.takeIf { v -> v != CellInfo.UNAVAILABLE }
                     }
                     val identity = info.cellIdentity as? CellIdentityNr
                     identity?.let {
                         pci = it.pci.takeIf { v -> v != CellInfo.UNAVAILABLE }
                         cellId = it.nci.takeIf { v -> v != CellInfo.UNAVAILABLE_LONG }
                         nrarfcn = it.nrarfcn.takeIf { v -> v != CellInfo.UNAVAILABLE }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            bands.addAll(it.bands.toList())
-                        }
+                        bands.addAll(it.bands.toList())
                     }
                     technology = currentDisplayOverride ?: "5G SA"
                 } else if (info is CellInfoLte) {
@@ -194,9 +298,7 @@ class AndroidTelemetrySource @Inject constructor(
                     cellId = identity.ci.takeIf { v -> v != CellInfo.UNAVAILABLE }?.toLong()
                     earfcn = identity.earfcn.takeIf { v -> v != CellInfo.UNAVAILABLE }
                     bandwidthKhz = identity.bandwidth.takeIf { v -> v != CellInfo.UNAVAILABLE }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        bands.addAll(identity.bands.toList())
-                    }
+                    bands.addAll(identity.bands.toList())
                     technology = currentDisplayOverride ?: "LTE"
                 }
             }
@@ -268,37 +370,84 @@ class AndroidTelemetrySource @Inject constructor(
     }
 
     private fun updateWifiMetrics() {
-        val wm = wifiManager ?: return
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_WIFI_STATE) != PackageManager.PERMISSION_GRANTED) {
-            return
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val activeNetwork = cm?.activeNetwork
+        val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        val isWifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+
+        val wifiInfo = if (isWifi) {
+            caps?.transportInfo as? android.net.wifi.WifiInfo ?: wifiManager?.connectionInfo
+        } else {
+            wifiManager?.connectionInfo
         }
 
-        val wifiInfo = wm.connectionInfo
-        if (wifiInfo != null && wifiInfo.networkId != -1) {
-            val rawSsid = wifiInfo.ssid?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
+        if (isWifi || (wifiInfo != null && (wifiInfo.networkId != -1 || (wifiInfo.rssi in -120..0)))) {
+            val rawSsid = wifiInfo?.ssid?.takeIf { it.isNotBlank() && it != "<unknown ssid>" }
                 ?.removePrefix("\"")?.removeSuffix("\"")
             
             val redactedSsid = rawSsid?.let {
                 if (it.length > 3) it.take(2) + "***" + it.takeLast(1) else "***"
             }
 
+            val rssi = wifiInfo?.rssi?.takeIf { it in -120..0 }
+                ?: caps?.signalStrength?.takeIf { it in -120..0 }
+            val freq = wifiInfo?.frequency?.takeIf { it > 0 }
+            val speed = wifiInfo?.linkSpeed?.takeIf { it > 0 }
+                ?: (caps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 }?.let { it / 1000 })
+
+            val securityLevel = if (wifiInfo != null) {
+                when (wifiInfo.currentSecurityType) {
+                    android.net.wifi.WifiInfo.SECURITY_TYPE_OPEN -> WifiSecurity.OPEN
+                    android.net.wifi.WifiInfo.SECURITY_TYPE_WEP -> WifiSecurity.WEP
+                    android.net.wifi.WifiInfo.SECURITY_TYPE_PSK -> WifiSecurity.WPA2
+                    android.net.wifi.WifiInfo.SECURITY_TYPE_EAP,
+                    android.net.wifi.WifiInfo.SECURITY_TYPE_EAP_WPA3_ENTERPRISE -> WifiSecurity.WPA_ENTERPRISE
+                    android.net.wifi.WifiInfo.SECURITY_TYPE_SAE,
+                    android.net.wifi.WifiInfo.SECURITY_TYPE_OWE -> WifiSecurity.WPA3
+                    else -> WifiSecurity.UNKNOWN
+                }
+            } else {
+                WifiSecurity.UNKNOWN
+            }
+
+            val isValidated = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            val isCaptive = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true
+
             _wifiMetrics.value = WifiMetrics(
-                rssi = wifiInfo.rssi,
-                frequency = wifiInfo.frequency,
-                channel = wifiFrequencyToChannel(wifiInfo.frequency),
-                linkSpeed = wifiInfo.linkSpeed.takeIf { it > 0 },
-                ssid = redactedSsid
+                rssi = rssi,
+                frequency = freq,
+                channel = freq?.let { wifiFrequencyToChannel(it) },
+                linkSpeed = speed,
+                ssid = redactedSsid ?: if (isWifi) "Wi-Fi Connected" else null
+            )
+
+            _privacyPosture.value = _privacyPosture.value.copy(
+                wifiState = WifiPosture(
+                    securityLevel = securityLevel,
+                    validationState = if (isValidated) NetworkValidation.VALIDATED else NetworkValidation.UNKNOWN,
+                    isCaptivePortal = isCaptive
+                ),
+                timestamp = Instant.now()
+            )
+        } else {
+            _wifiMetrics.value = WifiMetrics()
+            _privacyPosture.value = _privacyPosture.value.copy(
+                wifiState = WifiPosture(
+                    securityLevel = WifiSecurity.UNKNOWN,
+                    validationState = NetworkValidation.UNKNOWN,
+                    isCaptivePortal = false
+                ),
+                timestamp = Instant.now()
             )
         }
     }
 
     private fun updateBluetoothPosture() {
         val adapter: BluetoothAdapter? = bluetoothManager?.adapter
-        val hasConnectPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.BLUETOOTH_CONNECT
-            ) == PackageManager.PERMISSION_GRANTED
+        val hasConnectPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.BLUETOOTH_CONNECT
+        ) == PackageManager.PERMISSION_GRANTED
         val isEnabled = if (hasConnectPermission) {
             try {
                 adapter?.isEnabled == true
@@ -337,10 +486,11 @@ class AndroidTelemetrySource @Inject constructor(
             isEnabled = isEnabled,
             isDiscoverable = isDiscoverable,
             connectionState = when {
+                !hasConnectPermission -> BluetoothConnectionState.UNKNOWN
                 isConnected -> BluetoothConnectionState.CONNECTED
-                isEnabled -> BluetoothConnectionState.DISCONNECTED
                 else -> BluetoothConnectionState.DISCONNECTED
-            }
+            },
+            hasPermission = hasConnectPermission
         )
 
         _privacyPosture.value = _privacyPosture.value.copy(
@@ -402,10 +552,18 @@ class AndroidTelemetrySource @Inject constructor(
         isCollecting = false
 
         telephonyCallback?.let { callback ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
                 telephonyManager?.unregisterTelephonyCallback(callback)
-            }
+            } catch (_: Exception) {}
             telephonyCallback = null
+        }
+
+        networkCallback?.let { callback ->
+            try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                cm?.unregisterNetworkCallback(callback)
+            } catch (_: Exception) {}
+            networkCallback = null
         }
 
         _cellularMetrics.value = CellularMetrics()
