@@ -3,8 +3,11 @@ package com.signalbooster.app.platform
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.content.ContextCompat
+import com.signalbooster.app.domain.interfaces.PermissionChecker
 import com.signalbooster.app.domain.models.Permission
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -14,13 +17,13 @@ import javax.inject.Singleton
  */
 @Singleton
 class PermissionManager @Inject constructor(
-    private val context: Context
-) {
+    @ApplicationContext private val context: Context
+) : PermissionChecker {
     
     /**
      * Check if a specific permission is granted.
      */
-    fun isPermissionGranted(permission: Permission): Boolean {
+    override fun isPermissionGranted(permission: Permission): Boolean {
         return when (permission) {
             Permission.INTERNET -> true // Granted by manifest
             Permission.ACCESS_NETWORK_STATE -> hasPermission(Manifest.permission.ACCESS_NETWORK_STATE)
@@ -40,7 +43,11 @@ class PermissionManager @Inject constructor(
             Permission.BLUETOOTH_SCAN -> hasPermission(Manifest.permission.BLUETOOTH_SCAN)
             Permission.BLUETOOTH_ADVERTISE -> hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE)
             Permission.BLUETOOTH_CONNECT -> hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
-            Permission.POST_NOTIFICATIONS -> hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+            Permission.POST_NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                true
+            }
         }
     }
     

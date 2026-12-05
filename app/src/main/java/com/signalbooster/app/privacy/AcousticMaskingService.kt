@@ -7,7 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import android.content.pm.ServiceInfo
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.signalbooster.app.MainActivity
@@ -15,6 +15,8 @@ import com.signalbooster.app.domain.interfaces.AcousticMaskingController
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -30,7 +32,7 @@ class AcousticMaskingService : Service() {
 
     private val notificationId = 1001
     private val channelId = "signalbooster_acoustic_channel"
-    private val serviceScope = CoroutineScope(Dispatchers.Default)
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     companion object {
         const val ACTION_STOP_MASKING = "com.signalbooster.app.ACTION_STOP_MASKING"
@@ -51,23 +53,21 @@ class AcousticMaskingService : Service() {
         }
 
         val notification = buildNotification()
-        startForeground(notificationId, notification)
+        startForeground(notificationId, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         return START_STICKY
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                "Acoustic Masking Privacy",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Displays active status for local privacy acoustic masking."
-                setShowBadge(false)
-            }
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            channelId,
+            "Acoustic Masking Privacy",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Displays active status for local privacy acoustic masking."
+            setShowBadge(false)
         }
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(channel)
     }
 
     private fun buildNotification(): Notification {
@@ -106,6 +106,7 @@ class AcousticMaskingService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        serviceScope.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 }

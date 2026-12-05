@@ -1,5 +1,6 @@
 package com.signalbooster.app.platform
 
+import com.signalbooster.app.domain.interfaces.PrivilegeGateway
 import com.signalbooster.app.domain.interfaces.RecoveryCoordinator
 import com.signalbooster.app.domain.interfaces.RecoveryResult
 import com.signalbooster.app.domain.interfaces.RecoveryResultStatus
@@ -10,6 +11,8 @@ import com.signalbooster.app.domain.models.NetworkAction
 import com.signalbooster.app.domain.models.NetworkRecommendation
 import com.signalbooster.app.domain.models.NetworkSnapshot
 import com.signalbooster.app.domain.models.NetworkValidation
+import com.signalbooster.app.domain.models.PrivilegedActionResult
+import com.signalbooster.app.domain.models.PrivilegedRadioAction
 import com.signalbooster.app.domain.models.QualityMetrics
 import com.signalbooster.app.domain.models.RecommendationEvidence
 import com.signalbooster.app.domain.models.RecoveryState
@@ -25,11 +28,13 @@ import javax.inject.Singleton
 
 /**
  * Real platform implementation of RecoveryCoordinator.
- * Manages the 9-stage recovery state machine, hysteresis dwell time, and system hand-offs.
+ * Manages the 9-stage recovery state machine, hysteresis dwell time, Shizuku/Root reconnect, and system hand-offs.
  * Complies with AGENTS.md section 5 & PRD FR-03/FR-04.
  */
 @Singleton
-class RealRecoveryCoordinator @Inject constructor() : RecoveryCoordinator {
+class RealRecoveryCoordinator @Inject constructor(
+    private val privilegeGateway: PrivilegeGateway
+) : RecoveryCoordinator {
 
     private val _recoveryState = MutableStateFlow(RecoveryState.HEALTHY)
     override val recoveryState: Flow<RecoveryState> = _recoveryState.asStateFlow()
@@ -41,12 +46,41 @@ class RealRecoveryCoordinator @Inject constructor() : RecoveryCoordinator {
     override suspend fun attemptRecovery(currentState: NetworkSnapshot): RecoveryResult {
         _recoveryState.value = RecoveryState.VERIFYING
         _recoveryState.value = RecoveryState.RECOVERING
+
         val destination = when {
             currentState.transport == Transport.WIFI -> SettingsDestination.WIFI
             currentState.transport == Transport.CELLULAR -> SettingsDestination.NETWORK_OPERATOR
             else -> SettingsDestination.WIRELESS
         }
 
+        // Stage 8: Try privileged data / Wi-Fi reconnection via Shizuku / Root
+        if (currentState.transport == Transport.CELLULAR) {
+            val privResult = privilegeGateway.executePrivilegedAction(PrivilegedRadioAction.RECONNECT_CELLULAR_DATA)
+            if (privResult is PrivilegedActionResult.Success) {
+                _recoveryState.value = RecoveryState.VALIDATING
+                return RecoveryResult(
+                    status = RecoveryResultStatus.NO_ACTION_REQUIRED,
+                    actionTaken = "Cellular Data Reconnected (Shizuku / Root)",
+                    details = privResult.message,
+                    newState = currentState,
+                    settingsDestination = null
+                )
+            }
+        } else if (currentState.transport == Transport.WIFI) {
+            val privResult = privilegeGateway.executePrivilegedAction(PrivilegedRadioAction.RECONNECT_WIFI)
+            if (privResult is PrivilegedActionResult.Success) {
+                _recoveryState.value = RecoveryState.VALIDATING
+                return RecoveryResult(
+                    status = RecoveryResultStatus.NO_ACTION_REQUIRED,
+                    actionTaken = "Wi-Fi Reconnected (Privileged)",
+                    details = privResult.message,
+                    newState = currentState,
+                    settingsDestination = null
+                )
+            }
+        }
+
+        // Fallback: Android Settings hand-off
         _recoveryState.value = RecoveryState.VALIDATING
         return RecoveryResult(
             status = RecoveryResultStatus.SETTINGS_HANDOFF_READY,

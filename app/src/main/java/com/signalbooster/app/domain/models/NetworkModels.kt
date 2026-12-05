@@ -53,6 +53,15 @@ enum class CongestionState {
 }
 
 /**
+ * Recommended action type associated with band steering advice.
+ */
+enum class BandSteeringAction {
+    FORCE_LTE,
+    OPEN_WIRELESS_SETTINGS,
+    NONE
+}
+
+/**
  * 4G vs 5G Band Steering & RAT transition recommendation per Docs1.md Section 11.
  */
 data class BandSteeringAdvice(
@@ -61,6 +70,7 @@ data class BandSteeringAdvice(
     val targetBand: String? = null,
     val reason: String,
     val confidence: ConfidenceLevel,
+    val actionType: BandSteeringAction = BandSteeringAction.NONE,
     val timestamp: Instant = Instant.now()
 )
 
@@ -72,7 +82,8 @@ data class BandSteeringAdvice(
 enum class SettingsDestination {
     NETWORK_OPERATOR,
     WIFI,
-    WIRELESS
+    WIRELESS,
+    RADIO_INFO
 }
 
 /**
@@ -267,3 +278,159 @@ enum class ConfidenceLevel {
     MEDIUM,
     LOW
 }
+
+/**
+ * Allowlisted HTTP 204 probe endpoint metadata shared across Settings and probe engines.
+ */
+data class ProbeEndpointSpec(
+    val url: String,
+    val title: String,
+    val provider: String,
+    val description: String,
+    val isRecommended: Boolean = false,
+    val badge: String = "HTTP 204"
+)
+
+/**
+ * Single authoritative allowlist for disclosed network quality and keep-alive probes.
+ */
+object AllowedProbeEndpoints {
+    const val DEFAULT_URL = "https://connectivitycheck.gstatic.com/generate_204"
+
+    val options: List<ProbeEndpointSpec> = listOf(
+        ProbeEndpointSpec(
+            url = DEFAULT_URL,
+            title = "Google Global Anycast",
+            provider = "Google Cloud CDN",
+            description = "Zero-payload HTTP 204 validation. Fast global edge routing with minimal data usage.",
+            isRecommended = true,
+            badge = "RECOMMENDED"
+        ),
+        ProbeEndpointSpec(
+            url = "https://www.google.com/generate_204",
+            title = "Google Web Core",
+            provider = "Google Edge",
+            description = "Direct HTTP 204 ping to Google core web infrastructure.",
+            badge = "LOW LATENCY"
+        ),
+        ProbeEndpointSpec(
+            url = "https://1.1.1.1",
+            title = "Cloudflare Privacy DNS",
+            provider = "Cloudflare Anycast",
+            description = "Privacy-first DNS edge probe endpoint with no client activity logging.",
+            badge = "PRIVACY FIRST"
+        ),
+        ProbeEndpointSpec(
+            url = "https://www.cloudflare.com/generate_204",
+            title = "Cloudflare Edge Ping",
+            provider = "Cloudflare CDN",
+            description = "Independent Cloudflare 204 server for vendor-neutral connectivity testing.",
+            badge = "INDEPENDENT"
+        )
+    )
+
+    private val allowedUrls: Set<String> = options.map { it.url }.toSet()
+
+    fun isAllowed(url: String): Boolean = url in allowedUrls
+
+    fun resolveOrDefault(url: String): String = if (isAllowed(url)) url else DEFAULT_URL
+}
+
+private const val BITMASK_GPRS = 1L shl 0
+private const val BITMASK_EDGE = 1L shl 1
+private const val BITMASK_UMTS = 1L shl 2
+private const val BITMASK_HSDPA = 1L shl 7
+private const val BITMASK_HSUPA = 1L shl 8
+private const val BITMASK_HSPA = 1L shl 9
+private const val BITMASK_LTE = 1L shl 12
+private const val BITMASK_HSPAP = 1L shl 14
+private const val BITMASK_GSM = 1L shl 15
+private const val BITMASK_LTE_CA = 1L shl 18
+private const val BITMASK_NR = 1L shl 19
+
+private const val BITMASK_WCDMA_FAMILY =
+    BITMASK_UMTS or BITMASK_HSDPA or BITMASK_HSUPA or BITMASK_HSPA or BITMASK_HSPAP
+private const val BITMASK_GSM_FAMILY = BITMASK_GSM or BITMASK_GPRS or BITMASK_EDGE
+private const val BITMASK_LTE_FAMILY = BITMASK_LTE or BITMASK_LTE_CA
+private const val BITMASK_ALL_FAMILY =
+    BITMASK_NR or BITMASK_LTE_FAMILY or BITMASK_WCDMA_FAMILY or BITMASK_GSM_FAMILY
+
+/**
+ * Supported cellular RAT & network locking modes (Force LTE / 5G / Auto).
+ */
+enum class NetworkMode(
+    val title: String,
+    val subtitle: String,
+    val radioInfoName: String,
+    val bitmask: Long
+) {
+    AUTOMATIC(
+        title = "Automatic (Default)",
+        subtitle = "System auto-selects 5G / 4G / 3G / 2G based on operator policy",
+        radioInfoName = "NR/LTE/GSM/WCDMA",
+        bitmask = BITMASK_ALL_FAMILY
+    ),
+    LTE_ONLY(
+        title = "Force LTE Only (4G)",
+        subtitle = "Eliminates 5G NSA flapping & high jitter in crowded concerts / stadiums",
+        radioInfoName = "LTE only",
+        bitmask = BITMASK_LTE_FAMILY
+    ),
+    NR_ONLY(
+        title = "Force 5G Only (NR SA)",
+        subtitle = "Locks to pure 5G Standalone carriers for maximum throughput",
+        radioInfoName = "NR only",
+        bitmask = BITMASK_NR
+    ),
+    NR_LTE(
+        title = "5G / 4G LTE Dynamic",
+        subtitle = "Combines 5G & LTE while completely blocking 2G/3G legacy drops",
+        radioInfoName = "NR/LTE",
+        bitmask = BITMASK_NR or BITMASK_LTE_FAMILY
+    ),
+    WCDMA_ONLY(
+        title = "3G (WCDMA) Only",
+        subtitle = "Fallback for legacy rural areas or voice-only emergency zones",
+        radioInfoName = "WCDMA only",
+        bitmask = BITMASK_WCDMA_FAMILY
+    ),
+    GSM_ONLY(
+        title = "2G (GSM) Only",
+        subtitle = "Minimum power emergency voice fallback",
+        radioInfoName = "GSM only",
+        bitmask = BITMASK_GSM_FAMILY
+    )
+}
+
+/**
+ * Cellular frequency band definition for band locking & filtering.
+ */
+data class RadioBandInfo(
+    val bandNumber: Int,
+    val name: String,
+    val frequencyMhz: Int,
+    val is5gNr: Boolean = false,
+    val duplexMode: String = "FDD"
+)
+
+/**
+ * Result of a radio locking or steering operation.
+ */
+sealed interface RadioOperationResult {
+    data class Success(val message: String) : RadioOperationResult
+    data class HandOffRequired(val destination: SettingsDestination, val instructions: String) : RadioOperationResult
+    data class Failed(val reason: String) : RadioOperationResult
+    object Unavailable : RadioOperationResult
+}
+
+/**
+ * Radio controller capability levels.
+ */
+enum class RadioCapability {
+    RADIO_INFO_SECRET_MENU,
+    SETTINGS_NETWORK_OPERATOR,
+    SHIZUKU_ALLOWED_NETWORK_TYPES,
+    ROOT_MODEM_BAND_LOCK,
+    WIFI_NETWORK_SUGGESTION
+}
+

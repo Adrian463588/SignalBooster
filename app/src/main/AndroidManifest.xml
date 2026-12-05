@@ -39,11 +39,19 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- Network diagnostics remain installable on devices without telephony. -->
     <uses-feature
         android:name="android.hardware.telephony"
         android:required="false" />
+
+    <!-- Package visibility for Shizuku capability detection on Android 12+ -->
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="rikka.shizuku" />
+        <package android:name="moe.shizuku.manager" />
+    </queries>
     
     <!-- Explicitly omitted per PRD: NO RECORD_AUDIO in version 1 (output-only acoustic masking) -->
 
@@ -58,12 +66,11 @@
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.SignalBooster"
-        tools:targetApi="31">
+        tools:targetApi="tiramisu">
         
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="@string/app_name"
             android:theme="@style/Theme.SignalBooster">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -76,6 +83,12 @@
             android:name=".privacy.AcousticMaskingService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Foreground service for continuous connection signal stabilization -->
+        <service
+            android:name=".platform.ConnectionStabilizerService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
             
     </application>
 </manifest>

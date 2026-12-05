@@ -6,7 +6,6 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
-import android.os.Build
 import com.signalbooster.app.domain.interfaces.AcousticMaskingController
 import com.signalbooster.app.domain.models.AcousticMaskState
 import com.signalbooster.app.domain.models.MaskingNoiseType
@@ -14,6 +13,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +48,7 @@ class RealAcousticMaskingController @Inject constructor(
     private var audioTrack: AudioTrack? = null
     private var playbackJob: Job? = null
     private var timerJob: Job? = null
-    private val coroutineScope = CoroutineScope(Dispatchers.Default)
+    private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val sampleRate = 44100
     private val bufferSize = AudioTrack.getMinBufferSize(
@@ -202,11 +202,7 @@ class RealAcousticMaskingController @Inject constructor(
     private fun startAcousticService() {
         try {
             val intent = Intent(context, AcousticMaskingService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
+            context.startForegroundService(intent)
         } catch (_: Exception) {}
     }
 
